@@ -19,6 +19,7 @@ struct SubjectCaptureView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var artworkTransition
 
     @State private var camera = RoomCameraSession()
     @State private var device: AVCaptureDevice?
@@ -29,6 +30,7 @@ struct SubjectCaptureView: View {
     @State private var capture: Capture?
     @State private var photo: CGImage?
     @State private var artwork: SubjectArtwork?
+    @State private var combinedArtwork: (sticker: CombinedSubjectSticker, image: CGImage)?
     @State private var showsDetails = false
     @State private var showsExtractionProgress = false
     @State private var processingError: String?
@@ -46,6 +48,8 @@ struct SubjectCaptureView: View {
     }
 
     var body: some View {
+        let record = capture.flatMap { album.subject($0.id) }
+        let resultSticker = showsDetails ? record.map(CombinedSubjectSticker.init) : nil
         ZStack {
             GeometryReader { geometry in
                 let size = geometry.size
@@ -67,23 +71,34 @@ struct SubjectCaptureView: View {
 
             VStack(spacing: 0) {
                 topBar
-                Spacer(minLength: 8)
-                if showsDetails {
-                    resultControls
-                        .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 12)))
-                } else if let processingError {
-                    errorControls(processingError)
-                } else if showsExtractionProgress {
-                    ProgressView("正在提取主体")
-                        .font(.subheadline.weight(.medium))
-                        .tint(.white)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
-                        .background(.black.opacity(0.62), in: Capsule())
-                        .padding(.bottom, 24)
-                } else if capture == nil && usesCamera {
-                    shutter
+                if showsDetails, let artwork {
+                    let combinedImage = combinedArtwork?.sticker == resultSticker ? combinedArtwork?.image : nil
+                    SubjectDetailContent(word: resultSticker?.word) {
+                        subjectImage(combinedImage ?? artwork.image)
+                    } details: {
+                        resultCard(record: record)
+                    }
+                    .transition(.identity)
+
+                    resultButton
+                        .transition(.opacity)
+                } else {
+                    Spacer(minLength: 8)
+
+                    if let processingError {
+                        errorControls(processingError)
+                    } else if showsExtractionProgress {
+                        ProgressView("正在提取主体")
+                            .font(.subheadline.weight(.medium))
+                            .tint(.white)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .background(.black.opacity(0.62), in: Capsule())
+                            .padding(.bottom, 24)
+                    } else if capture == nil && usesCamera {
+                        shutter
+                    }
                 }
             }
         }
@@ -103,6 +118,16 @@ struct SubjectCaptureView: View {
         }
         .task(id: capture?.id) {
             if let capture { await process(capture) }
+        }
+        .task(id: resultSticker) {
+            guard let resultSticker, let word = resultSticker.word, let subject = artwork?.image else { return }
+            let image = await Task.detached(priority: .userInitiated) {
+                CombinedStickerArtwork.render(subject: subject, word: word, resolution: .detail)
+            }.value
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                combinedArtwork = (resultSticker, image)
+            }
         }
         .task(id: isExtracting) {
             showsExtractionProgress = false
@@ -173,42 +198,41 @@ struct SubjectCaptureView: View {
         .padding(.bottom, 26)
     }
 
-    private var resultControls: some View {
-        VStack(spacing: 14) {
-            if saveFailed {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("主体尚未存入图册")
-                        .font(.headline)
-                    Button("重试保存") {
-                        guard let artwork, let capture else { return }
-                        Task { await persist(artwork, for: capture.id) }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(saving)
+    @ViewBuilder
+    private func resultCard(record: SavedSubject?) -> some View {
+        if saveFailed {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("主体尚未存入图册")
+                    .font(.headline)
+                Button("重试保存") {
+                    guard let artwork, let capture else { return }
+                    Task { await persist(artwork, for: capture.id) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
-                .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 22))
-                .foregroundStyle(.black)
-            } else {
-                SubjectWordCard(
-                    record: capture.flatMap { album.subject($0.id) },
-                    retry: {
-                        if let capture { album.recognize(capture.id) }
-                    }
-                )
+                .buttonStyle(.bordered)
+                .disabled(saving)
             }
-
-            Button(usesCamera ? "继续拍" : "完成") {
-                if usesCamera { resetPhoto() } else { dismiss() }
-            }
-            .font(.body.weight(.semibold))
-            .buttonStyle(.borderedProminent)
-            .tint(DiscoverView.accent)
-            .disabled(saving)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 22))
+            .foregroundStyle(.black)
+        } else {
+            SubjectRecognitionDetails(
+                record: record,
+                retry: {
+                    if let capture { album.recognize(capture.id) }
+                }
+            )
         }
-        .frame(maxWidth: 480)
-        .padding(.horizontal, 24)
+    }
+
+    private var resultButton: some View {
+        Button(usesCamera ? "继续拍" : "完成") {
+            if usesCamera { resetPhoto() } else { dismiss() }
+        }
+        .font(.body.weight(.semibold))
+        .buttonStyle(.borderedProminent)
+        .tint(DiscoverView.accent)
+        .disabled(saving)
         .padding(.bottom, 14)
     }
 
@@ -225,7 +249,7 @@ struct SubjectCaptureView: View {
 
             Color.black.opacity(artwork != nil && !showsDetails ? 0.28 : 0)
 
-            if let artwork {
+            if let artwork, !showsDetails {
                 let area = artwork.sourceBounds
                 let origin = CGRect(
                     x: photoPosition.minX + area.minX * photoPosition.width,
@@ -233,29 +257,23 @@ struct SubjectCaptureView: View {
                     width: area.width * photoPosition.width,
                     height: area.height * photoPosition.height
                 )
-                let width = min(max(1, size.width - 48), 440)
-                let hero = CGRect(
-                    x: (size.width - width) / 2,
-                    y: min(size.height * 0.17, 126),
-                    width: width,
-                    height: max(1, size.height * 0.44)
-                )
-                let destination = fittedRect(
-                    sizeOf(artwork.image),
-                    in: hero.insetBy(dx: hero.width * 0.14, dy: hero.height * 0.14),
-                    fill: false
-                )
-                let frame = showsDetails ? destination : origin
-
-                image(artwork.image, at: frame)
-                    .transition(.opacity)
-                    .transaction { if reduceMotion { $0.animation = nil } }
-                    .accessibilityLabel("提取出的主体")
+                subjectImage(artwork.image)
+                    .frame(width: origin.width, height: origin.height)
+                    .position(x: origin.midX, y: origin.midY)
+                    .accessibilityHidden(true)
             }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
         .allowsHitTesting(false)
+    }
+
+    private func subjectImage(_ image: CGImage) -> some View {
+        Image(decorative: image, scale: 1)
+            .resizable()
+            .interpolation(.high)
+            .matchedGeometryEffect(id: "subject", in: artworkTransition)
+            .transaction { if reduceMotion { $0.animation = nil } }
     }
 
     private func image(_ image: CGImage, at rect: CGRect) -> some View {
@@ -317,6 +335,7 @@ struct SubjectCaptureView: View {
         let hadLivePreview = needsCamera
         capture = nil
         artwork = nil
+        combinedArtwork = nil
         showsDetails = false
         saveFailed = false
         processingError = nil

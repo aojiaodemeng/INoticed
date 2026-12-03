@@ -51,18 +51,15 @@ struct PhotoGridView: View {
     }
 
     private func thumbnail(_ photo: SavedSubject, index: Int) -> some View {
-        RoundedRectangle(cornerRadius: 12)
-            .fill(.white.opacity(0.7))
+        Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                StoredSubjectImage(id: photo.id, thumbnail: true)
-                    .scaledToFit()
-                    .padding(12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                CombinedSubjectStickerImage(photo)
+                    .padding(4)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(photo.word ?? "第 \(index + 1) 张图片")
+            .accessibilityLabel(CombinedSubjectSticker(photo).word ?? "第 \(index + 1) 张图片")
             .accessibilityAddTraits(.isImage)
     }
 }

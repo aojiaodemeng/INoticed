@@ -14,20 +14,36 @@ nonisolated struct SavedSubject: Codable, Sendable, Identifiable {
     var word: String?
     var meaning: String?
     var category: String?
+
+    var recognizedWord: String? {
+        guard recognition == .recognized,
+              let word = word?.trimmingCharacters(in: .whitespacesAndNewlines), !word.isEmpty else { return nil }
+        return word
+    }
 }
 
 @MainActor
 final class SubjectAlbumStore: ObservableObject {
-    @Published private(set) var subjects: [SavedSubject] = []
+    static let stickerWallPositionsKey = "home.stickerWall.positions"
 
-    private let disk = SubjectAlbumDisk()
+    @Published private(set) var subjects: [SavedSubject] = []
+    @Published private(set) var isClearing = false
+
+    private let disk: SubjectAlbumDisk
     private var loaded = false
+    private var generation = 0
     private var recognitionInProgress: Set<UUID> = []
 
+    init(disk: SubjectAlbumDisk = SubjectAlbumDisk()) {
+        self.disk = disk
+    }
+
     func load() async {
-        guard !loaded else { return }
+        guard !loaded, !isClearing else { return }
         loaded = true
+        let currentGeneration = generation
         let stored = await disk.load()
+        guard currentGeneration == generation else { return }
         let existingIDs = Set(subjects.map(\.id))
         subjects.append(contentsOf: stored.filter { !existingIDs.contains($0.id) })
 
@@ -45,23 +61,55 @@ final class SubjectAlbumStore: ObservableObject {
     }
 
     func save(id: UUID, image: Data, thumbnail: Data) async throws {
+        guard !isClearing else { throw CancellationError() }
+        let currentGeneration = generation
         let entry = SavedSubject(id: id, capturedAt: Date())
-        let saved = try await disk.save(entry, image: image, thumbnail: thumbnail)
+        let saved = try await disk.save(entry, image: image, thumbnail: thumbnail, generation: currentGeneration)
+        guard currentGeneration == generation else { throw CancellationError() }
         update(saved)
         if saved.recognition == .pending {
             recognize(id)
         }
     }
 
+    func removeAllSubjects() async throws {
+        guard !isClearing else { throw CancellationError() }
+        isClearing = true
+        loaded = true
+        generation += 1
+        recognitionInProgress.removeAll()
+
+        defer {
+            isClearing = false
+            for subject in subjects where subject.recognition == .pending {
+                recognize(subject.id)
+            }
+        }
+
+        do {
+            try await disk.removeAll(generation: generation)
+            UserDefaults.standard.removeObject(forKey: Self.stickerWallPositionsKey)
+            subjects.removeAll()
+        } catch {
+            // A filesystem error can leave part of the directory removed.
+            subjects = await disk.load()
+            throw error
+        }
+    }
+
     func recognize(_ id: UUID) {
         #if os(iOS)
-        guard var record = subject(id), recognitionInProgress.insert(id).inserted else { return }
+        guard !isClearing, var record = subject(id), recognitionInProgress.insert(id).inserted else { return }
+        let currentGeneration = generation
         record.recognition = .pending
         update(record)
 
         Task {
-            defer { recognitionInProgress.remove(id) }
+            defer {
+                if currentGeneration == generation { recognitionInProgress.remove(id) }
+            }
             if let data = await disk.imageData(for: id, thumbnail: false),
+               currentGeneration == generation,
                let result = await SubjectImageProcessing.recognize(data) {
                 record.recognition = .recognized
                 record.word = result.word
@@ -71,14 +119,16 @@ final class SubjectAlbumStore: ObservableObject {
                 record.recognition = .unrecognized
             }
 
+            guard currentGeneration == generation else { return }
             do {
-                try await disk.update(record)
+                try await disk.update(record, generation: currentGeneration)
             } catch {
                 record.recognition = .unrecognized
                 record.word = nil
                 record.meaning = nil
                 record.category = nil
             }
+            guard currentGeneration == generation else { return }
             update(record)
         }
         #endif
@@ -94,11 +144,17 @@ final class SubjectAlbumStore: ObservableObject {
 }
 
 actor SubjectAlbumDisk {
+    private let storageDirectory: URL?
+    private var generation = 0
+
+    init(storageDirectory: URL? = nil) {
+        self.storageDirectory = storageDirectory
+    }
+
     private func root() throws -> URL {
-        let support = try FileManager.default.url(
+        let directory = try storageDirectory ?? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        let directory = support.appendingPathComponent("INoticedSubjects", isDirectory: true)
+        ).appendingPathComponent("INoticedSubjects", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -121,7 +177,8 @@ actor SubjectAlbumDisk {
         }
     }
 
-    func save(_ entry: SavedSubject, image: Data, thumbnail: Data) throws -> SavedSubject {
+    func save(_ entry: SavedSubject, image: Data, thumbnail: Data, generation: Int) throws -> SavedSubject {
+        guard generation == self.generation else { throw CancellationError() }
         let destination = try directory(for: entry.id)
         if let existing = readRecord(in: destination) { return existing }
 
@@ -139,9 +196,15 @@ actor SubjectAlbumDisk {
         return entry
     }
 
-    func update(_ entry: SavedSubject) throws {
+    func update(_ entry: SavedSubject, generation: Int) throws {
+        guard generation == self.generation else { throw CancellationError() }
         let url = try directory(for: entry.id).appendingPathComponent("record.json")
         try JSONEncoder().encode(entry).write(to: url, options: .atomic)
+    }
+
+    func removeAll(generation: Int) throws {
+        self.generation = generation
+        try FileManager.default.removeItem(at: root())
     }
 
     func imageData(for id: UUID, thumbnail: Bool) -> Data? {

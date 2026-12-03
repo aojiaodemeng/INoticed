@@ -1,11 +1,22 @@
 import SwiftUI
 
 struct ProfileView: View {
+    let selectLanguage: (ProfileLanguagePreference) -> Void
+
     @AppStorage("profile.nickname") private var nickname = ""
     @AppStorage("profile.avatar") private var avatarData = Data()
+    private var languages = ProfileLanguages()
+    @EnvironmentObject private var album: SubjectAlbumStore
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var confirmationID: UUID?
+    @State private var menuNotice: MenuNotice?
+    @State private var isClearConfirmationPresented = false
+
+    private struct MenuNotice: Identifiable {
+        let id = UUID()
+        let title: LocalizedStringKey
+        let message: LocalizedStringKey
+    }
 
     private var isDark: Bool { colorScheme == .dark }
     private var ink: Color { isDark ? Color(red: 0.96, green: 0.96, blue: 0.97) : Color(red: 0.12, green: 0.13, blue: 0.15) }
@@ -15,11 +26,15 @@ struct ProfileView: View {
     private var citrus: Color { isDark ? Color(red: 0.87, green: 0.91, blue: 0.50) : Color(red: 0.94, green: 0.95, blue: 0.64) }
     private let citrusInk = Color(red: 0.16, green: 0.18, blue: 0.09)
 
+    init(selectLanguage: @escaping (ProfileLanguagePreference) -> Void) {
+        self.selectLanguage = selectLanguage
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 identity
-                languageBanner
+                languagePreferences
                     .padding(.bottom, 24)
                 menu
             }
@@ -30,6 +45,9 @@ struct ProfileView: View {
         }
         .background(paper.ignoresSafeArea())
         .foregroundStyle(ink)
+        .alert(item: $menuNotice) { notice in
+            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("好")))
+        }
         .task(id: confirmationID) {
             guard confirmationID != nil else { return }
             do {
@@ -95,103 +113,119 @@ struct ProfileView: View {
         }
     }
 
-    private var languageBanner: some View {
-        NavigationLink {
-            preferences
-        } label: {
-            HStack(spacing: 5) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("我在学英语")
-                        .font(.title3.bold())
-                    Text("语言偏好")
-                        .font(.subheadline)
-                        .foregroundStyle(mutedInk)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if !dynamicTypeSize.isAccessibilitySize {
-                    languageCollage
-                }
-            }
-            .padding(.leading, 19)
-            .padding(.trailing, 11)
-            .frame(minHeight: 107)
-            .background(alignment: .trailing) {
-                if !dynamicTypeSize.isAccessibilitySize {
-                    ZStack(alignment: .trailing) {
-                        RoundedRectangle(cornerRadius: 20)
-                            .fill(isDark ? Color(red: 0.27, green: 0.28, blue: 0.19) : Color(red: 0.97, green: 0.96, blue: 0.83))
-                            .frame(width: 163, height: 153)
-                            .rotationEffect(.degrees(21))
-                            .offset(x: 14, y: 4)
-                        Rectangle()
-                            .fill(isDark ? Color(red: 0.35, green: 0.40, blue: 0.24) : Color(red: 0.86, green: 0.91, blue: 0.58))
-                            .frame(width: 122, height: 88)
-                            .rotationEffect(.degrees(-30))
-                            .offset(x: 20, y: 35)
+    private var languagePreferences: some View {
+        HStack(spacing: 0) {
+            ForEach(ProfileLanguagePreference.allCases, id: \.self) { preference in
+                Button {
+                    selectLanguage(preference)
+                } label: {
+                    VStack(spacing: 3) {
+                        Text(preference.title)
+                            .font(.body.weight(.semibold))
+                        Text(languages[preference].title)
+                            .font(.footnote)
+                            .foregroundStyle(mutedInk)
                     }
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, minHeight: 107)
+                    .contentShape(Rectangle())
                 }
             }
-            .background(surface)
-            .clipShape(.rect(cornerRadius: 20))
-            .contentShape(.rect(cornerRadius: 20))
-            .shadow(color: .black.opacity(isDark ? 0.22 : 0.07), radius: 12, y: 7)
         }
         .buttonStyle(.plain)
-    }
-
-    private var languageCollage: some View {
-        ZStack {
-            collagePhoto("AlbumBookshelf", size: 64)
-                .offset(x: 22, y: 5)
-            collagePhoto("AlbumSideboard", size: 40)
-                .offset(x: -27, y: -18)
+        .overlay {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(mutedInk)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
-        .frame(width: 122, height: 77)
-        .accessibilityHidden(true)
-    }
-
-    private func collagePhoto(_ name: String, size: CGFloat) -> some View {
-        Image(name)
-            .resizable()
-            .scaledToFill()
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-            .overlay { Circle().strokeBorder(surface, lineWidth: 2) }
-            .shadow(color: .black.opacity(0.10), radius: 4, y: 2)
+        .background {
+            RoundedRectangle(cornerRadius: 21)
+                .fill(surface)
+                .shadow(color: .black.opacity(isDark ? 0.22 : 0.07), radius: 12, y: 7)
+        }
     }
 
     private var menu: some View {
+        VStack(spacing: 20) {
+            menuGroup("通用") {
+                Button {
+                    isClearConfirmationPresented = true
+                } label: {
+                    menuRow(album.isClearing ? "正在清除…" : "清除缓存", icon: "trash")
+                }
+                .disabled(album.isClearing)
+                .confirmationDialog("清除本机照片结果？", isPresented: $isClearConfirmationPresented,
+                                    titleVisibility: .visible) {
+                    Button("清除照片结果", role: .destructive) {
+                        Task { await clearPhotoResults() }
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("会删除 App 内拍照和选图保存的照片、贴纸和识词记录。清除后无法恢复。")
+                }
+            }
+
+            menuGroup("支持") {
+                NavigationLink {
+                    help
+                } label: {
+                    menuRow("帮助与客服", icon: "questionmark.circle", showsChevron: true)
+                }
+                NavigationLink {
+                    about
+                } label: {
+                    menuRow("关于我们", icon: "info.circle", showsChevron: true)
+                }
+            }
+
+            menuGroup("账号") {
+                Button {
+                    menuNotice = MenuNotice(title: "退出登录", message: "当前以访客身份使用，没有可退出的登录会话。")
+                } label: {
+                    menuRow("退出登录", icon: "rectangle.portrait.and.arrow.right")
+                }
+                Button {
+                    menuNotice = MenuNotice(title: "注销账号", message: "当前以访客身份使用，没有可注销的账号。")
+                } label: {
+                    menuRow("注销账号", icon: "person.crop.circle.badge.minus")
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private func clearPhotoResults() async {
+        guard !album.isClearing else { return }
+        do {
+            try await album.removeAllSubjects()
+            URLCache.shared.removeAllCachedResponses()
+            StickerPeelArtwork.clearCaches()
+            menuNotice = MenuNotice(title: "照片结果已清除", message: "本机图册和贴纸桶已清空。")
+        } catch {
+            menuNotice = MenuNotice(title: "清除未完成", message: "部分数据可能仍在本机，请重试。")
+        }
+    }
+
+    private func menuGroup(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("通用")
+            Text(title)
                 .font(.caption)
                 .foregroundStyle(mutedInk)
                 .accessibilityAddTraits(.isHeader)
 
-            VStack(spacing: 0) {
-                NavigationLink {
-                    account
-                } label: {
-                    menuRow("账号管理", subtitle: "管理本机个人资料", icon: "key.fill")
-                }
-                NavigationLink {
-                    preferences
-                } label: {
-                    menuRow("偏好设置", subtitle: "查看母语和学习语言", icon: "slider.horizontal.3")
-                }
-                NavigationLink {
-                    privacy
-                } label: {
-                    menuRow("隐私与数据", subtitle: "了解照片和识词记录的存储方式", icon: "shield")
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, 4)
-            .background(surface, in: .rect(cornerRadius: 21))
+            VStack(spacing: 0, content: content)
+                .buttonStyle(.plain)
+                .padding(.vertical, 4)
+                .background(surface, in: .rect(cornerRadius: 21))
         }
     }
 
-    private func menuRow(_ title: LocalizedStringKey, subtitle: LocalizedStringKey, icon: String) -> some View {
+    private func menuRow(_ title: LocalizedStringKey, icon: String, showsChevron: Bool = false) -> some View {
         HStack(spacing: 13) {
             Image(systemName: icon)
                 .font(.system(size: 17, weight: .medium))
@@ -199,41 +233,16 @@ struct ProfileView: View {
                 .background(softSurface, in: .rect(cornerRadius: 12))
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold))
-                Text(subtitle).font(.footnote).foregroundStyle(mutedInk)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(title)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            chevron
+            if showsChevron { chevron }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(minHeight: 68)
+        .padding(.vertical, 8)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
-    }
-
-    private var account: some View {
-        detailPage("账号管理") {
-            NavigationLink {
-                editor
-            } label: {
-                HStack {
-                    Text("编辑头像和昵称")
-                    Spacer()
-                    chevron
-                }
-                .frame(minHeight: 44)
-                .padding(.horizontal, 14)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background(surface, in: .rect(cornerRadius: 21))
-
-            Text("头像和昵称保存在本机。")
-                .font(.footnote)
-                .foregroundStyle(mutedInk)
-        }
     }
 
     private var editor: some View {
@@ -244,48 +253,27 @@ struct ProfileView: View {
         }
     }
 
-    private var preferences: some View {
-        detailPage("偏好设置") {
-            Text("语言偏好")
-                .font(.caption)
-                .foregroundStyle(mutedInk)
-                .accessibilityAddTraits(.isHeader)
-
-            VStack(spacing: 0) {
-                LabeledContent("母语", value: "简体中文")
-                    .frame(minHeight: 44)
-                LabeledContent("学习语言", value: "英语")
-                    .frame(minHeight: 44)
-            }
-            .padding(.horizontal, 14)
-            .background(surface, in: .rect(cornerRadius: 21))
-
-            Text("当前版本使用简体中文显示释义，并提供英语词卡和发音。")
+    private var help: some View {
+        detailPage("帮助与客服") {
+            Text("在首页拍照或从相册选图，识别结果会保存到图册。")
+            Text("无法打开相机时，可在系统设置里检查相机权限，或从首页选图。")
+            Text("人工客服暂未接入。")
                 .font(.footnote)
                 .foregroundStyle(mutedInk)
-
-            NavigationLink {
-                detailPage("使用帮助") {
-                    Text("无法打开相机时，可在系统设置中检查相机权限，或从「发现」打开系统相册选图。")
-                }
-            } label: {
-                HStack {
-                    Text("使用帮助")
-                    Spacer()
-                    chevron
-                }
-                .frame(minHeight: 44)
-                .padding(.horizontal, 14)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .background(surface, in: .rect(cornerRadius: 21))
         }
     }
 
-    private var privacy: some View {
-        detailPage("隐私与数据") {
-            Text("主体照片、缩略图、识词记录和个人资料都保存在本机。可以在「图册」中回看已保存的照片和词卡。")
+    private var about: some View {
+        detailPage("关于我们") {
+            Text("I Noticed")
+                .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text("拍下身边的事物，学习它们的英文名称和发音。")
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text("版本 \(version)")
+                    .font(.footnote)
+                    .foregroundStyle(mutedInk)
+            }
         }
     }
 

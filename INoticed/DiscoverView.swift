@@ -10,13 +10,12 @@ struct DiscoverView: View {
     static let accent = Color(red: 167.0 / 255, green: 73.0 / 255, blue: 50.0 / 255)
     static let paper = Color(red: 250.0 / 255, green: 243.0 / 255, blue: 233.0 / 255)
 
-    private static let roomPaper = Color(.sRGB, red: 246.0 / 255, green: 238.0 / 255, blue: 232.0 / 255)
     private static let roomInk = Color(red: 51.0 / 255, green: 40.0 / 255, blue: 33.0 / 255)
     private static let roomAccent = Color(red: 137.0 / 255, green: 68.0 / 255, blue: 48.0 / 255)
-    private static let cardPaper = Color(red: 1, green: 252.0 / 255, blue: 248.0 / 255)
 
     let homeTransition: Namespace.ID
     let topInset: CGFloat
+    let backgroundColor: Color
 
     @EnvironmentObject private var album: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,7 +44,7 @@ struct DiscoverView: View {
                     .frame(maxWidth: 440)
                     .frame(maxWidth: .infinity)
             }
-            .background(Self.roomPaper.ignoresSafeArea())
+            .background(backgroundColor.ignoresSafeArea())
             #if os(iOS)
             .onAppear { roomIsVisible = true }
             .onDisappear { roomIsVisible = false }
@@ -154,7 +153,7 @@ struct DiscoverView: View {
             } else {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                     let placement = photoPlacement(index: index, printWidth: printWidth)
-                    photoPrint(photo, width: printWidth, taped: index == 0)
+                    photoSticker(photo, width: printWidth)
                         .rotationEffect(.degrees(placement.tilt))
                         .offset(x: placement.x, y: placement.y)
                         .transition(.opacity)
@@ -173,45 +172,12 @@ struct DiscoverView: View {
         }
     }
 
-    private func photoPrint(_ photo: SavedSubject, width: CGFloat, taped: Bool) -> some View {
-        let imageWidth = max(0, width - 8)
-        return VStack(alignment: .leading, spacing: 4) {
-            StoredSubjectImage(id: photo.id, thumbnail: true)
-                .scaledToFit()
-                .padding(4)
-                .frame(width: imageWidth, height: imageWidth)
-                .background(Self.roomPaper)
-                .accessibilityHidden(true)
-
-            Text(photo.word ?? "")
-                .font(.system(.caption, design: .serif, weight: .semibold))
-                .foregroundStyle(Self.roomInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .frame(width: width, alignment: .leading)
-        .background(Self.cardPaper, in: RoundedRectangle(cornerRadius: 2))
-        .overlay {
-            RoundedRectangle(cornerRadius: 2)
-                .strokeBorder(Self.roomInk.opacity(0.1), lineWidth: 1)
-        }
-        .shadow(color: Self.roomInk.opacity(0.16), radius: 5, x: 1, y: 4)
-        .overlay(alignment: .top) {
-            if taped {
-                Rectangle()
-                    .fill(Color(red: 0.84, green: 0.73, blue: 0.58).opacity(0.7))
-                    .frame(width: 27, height: 10)
-                    .rotationEffect(.degrees(8))
-                    .offset(y: -5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .contentShape(Rectangle())
-        .accessibilityLabel([photo.word, photo.meaning].compactMap { $0 }.joined(separator: "，"))
+    private func photoSticker(_ photo: SavedSubject, width: CGFloat) -> some View {
+        CombinedSubjectStickerImage(photo)
+            .frame(width: width, height: width)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([photo.word, photo.meaning].compactMap { $0 }.joined(separator: "，"))
+            .accessibilityAddTraits(.isImage)
     }
 
     private var homeControls: some View {
@@ -239,7 +205,7 @@ struct DiscoverView: View {
 
     @ViewBuilder
     private func destinationIcon(_ destination: HomeDestination) -> some View {
-        let icon = controlIcon(destination.icon.resizable().scaledToFit())
+        let icon = Self.controlIcon(destination.icon)
 
         #if os(iOS) || os(visionOS)
         if #available(iOS 18.0, visionOS 2.0, *), !reduceMotion {
@@ -254,38 +220,45 @@ struct DiscoverView: View {
         #endif
     }
 
-    private func controlIcon(_ icon: some View) -> some View {
+    static func controlIcon(_ icon: Image) -> some View {
         icon
+            .resizable()
+            .scaledToFit()
             .frame(width: 24, height: 24)
             .foregroundStyle(Self.roomInk)
             .frame(width: 48, height: 48)
             .contentShape(Rectangle())
     }
 
-    @ViewBuilder
     private func controlGroup(@ViewBuilder content: () -> some View) -> some View {
-        let group = HStack(spacing: 2, content: content)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 4)
+        Self.controlSurface(
+            HStack(spacing: 2, content: content)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 4),
+            in: Capsule()
+        )
+    }
 
+    @ViewBuilder
+    static func controlSurface(_ content: some View, in shape: some InsettableShape) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
-            group.glassEffect(.regular, in: Capsule())
+            content.glassEffect(.regular, in: shape)
         } else {
-            group
-                .background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(Self.roomInk.opacity(0.08), lineWidth: 1) }
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(Self.roomInk.opacity(0.08), lineWidth: 1) }
                 .shadow(color: Self.roomInk.opacity(0.12), radius: 8, y: 3)
         }
         #else
-        group.background(.regularMaterial, in: Capsule())
+        content.background(.regularMaterial, in: shape)
         #endif
     }
 
     #if os(iOS)
     private var albumButton: some View {
         PhotosPicker(selection: $albumItem, matching: .images) {
-            controlIcon(Image(systemName: "photo.badge.plus").font(.system(size: 24)))
+            Self.controlIcon(Image("TabUpload"))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("从相册选图")
@@ -293,7 +266,7 @@ struct DiscoverView: View {
 
     private var cameraButton: some View {
         Button(action: openCamera) {
-            controlIcon(Image(systemName: "camera").font(.system(size: 24)))
+            Self.controlIcon(Image("TabCamera"))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("拍照识词")

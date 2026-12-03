@@ -39,6 +39,10 @@ struct StickerPeelDrag {
 struct StickerPeelArtwork {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
+    static func clearCaches() {
+        context.clearCaches()
+    }
+
     private let original: CGImage
     private let image: CIImage
     private let clear: CIImage

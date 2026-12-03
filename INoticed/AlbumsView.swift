@@ -15,7 +15,7 @@ struct AlbumsView: View {
     @EnvironmentObject private var library: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var photoTransition
-    @State private var presentedPhotos: PhotoRoute?
+    @State private var presentedCategory: String?
 
     static let paper = Color(red: 244.0 / 255, green: 244.0 / 255, blue: 243.0 / 255)
     private let card = Color(red: 231.0 / 255, green: 231.0 / 255, blue: 228.0 / 255)
@@ -27,11 +27,11 @@ struct AlbumsView: View {
             ScrollView {
                 content
             }
-            .allowsHitTesting(presentedPhotos == nil)
-            .accessibilityHidden(presentedPhotos != nil)
+            .allowsHitTesting(presentedCategory == nil)
+            .accessibilityHidden(presentedCategory != nil)
 
-            if let presentedPhotos {
-                inPlacePhotoPage(presentedPhotos)
+            if let presentedCategory {
+                inPlacePhotoPage(presentedCategory)
                     .transition(.opacity)
                     .zIndex(1)
             }
@@ -40,7 +40,7 @@ struct AlbumsView: View {
         .foregroundStyle(ink)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(presentedPhotos == nil ? .visible : .hidden, for: .navigationBar)
+        .toolbar(presentedCategory == nil ? .visible : .hidden, for: .navigationBar)
         #endif
     }
 
@@ -55,23 +55,9 @@ struct AlbumsView: View {
 
         return VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 12) {
-                    Text("图册")
-                        .font(.system(.largeTitle, weight: .bold))
-                        .accessibilityAddTraits(.isHeader)
-
-                    Spacer(minLength: 0)
-
-                    if hasPhotos {
-                        photoLink(.all) {
-                            Text("查看全部")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(DiscoverView.accent)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                }
+                Text("图册")
+                    .font(.system(.largeTitle, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
 
                 if !populatedAlbums.isEmpty {
                     Text("\(populatedAlbums.count) 个场景")
@@ -81,12 +67,12 @@ struct AlbumsView: View {
             }
 
             if populatedAlbums.isEmpty {
-                Text(hasPhotos ? "已存入图片，可在「全部」查看。" : "拍下的图片会按场景整理到这里。")
+                Text(hasPhotos ? "已存入图片，可从首页查看。" : "拍下的图片会按场景整理到这里。")
                     .font(.subheadline)
                     .foregroundStyle(mutedInk)
             } else {
                 ForEach(populatedAlbums) { album in
-                    photoLink(.album(album.title)) {
+                    photoLink(album.title) {
                         albumCard(album)
                     }
                 }
@@ -99,68 +85,54 @@ struct AlbumsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private enum PhotoRoute: Hashable {
-        case all
-        case album(String)
-
-        var category: String? {
-            switch self {
-            case .all: nil
-            case .album(let category): category
-            }
-        }
-
-        var title: String { category ?? "全部" }
-    }
-
     @ViewBuilder
     private func photoLink<Label: View>(
-        _ route: PhotoRoute,
+        _ category: String,
         @ViewBuilder label: () -> Label
     ) -> some View {
         #if os(iOS)
         if #available(iOS 18.0, *), !reduceMotion {
             NavigationLink {
-                PhotoGridView(category: route.category)
-                    .navigationTitle(route.title)
+                PhotoGridView(category: category)
+                    .navigationTitle(category)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
-                    .navigationTransition(.zoom(sourceID: route, in: photoTransition))
+                    .navigationTransition(.zoom(sourceID: category, in: photoTransition))
             } label: {
                 label()
-                    .matchedTransitionSource(id: route, in: photoTransition)
+                    .matchedTransitionSource(id: category, in: photoTransition)
             }
             .buttonStyle(.plain)
         } else {
-            inPlacePhotoButton(route, label: label)
+            inPlacePhotoButton(category, label: label)
         }
         #else
-        inPlacePhotoButton(route, label: label)
+        inPlacePhotoButton(category, label: label)
         #endif
     }
 
     private func inPlacePhotoButton<Label: View>(
-        _ route: PhotoRoute,
+        _ category: String,
         @ViewBuilder label: () -> Label
     ) -> some View {
         Button {
-            showPhotos(route)
+            showPhotos(category)
         } label: {
             if reduceMotion {
                 label()
-            } else if presentedPhotos == route {
+            } else if presentedCategory == category {
                 // 展开时保留原入口的布局，返回时缩回同一位置。
                 label().hidden()
             } else {
                 label()
-                    .matchedGeometryEffect(id: route, in: photoTransition)
+                    .matchedGeometryEffect(id: category, in: photoTransition)
             }
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private func inPlacePhotoPage(_ route: PhotoRoute) -> some View {
+    private func inPlacePhotoPage(_ category: String) -> some View {
         let page = VStack(spacing: 0) {
             HStack {
                 Button {
@@ -178,7 +150,7 @@ struct AlbumsView: View {
                 Spacer()
             }
             .overlay {
-                Text(route.title)
+                Text(category)
                     .font(.headline)
                     .lineLimit(1)
                     .padding(.horizontal, 48)
@@ -186,7 +158,7 @@ struct AlbumsView: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            PhotoGridView(category: route.category)
+            PhotoGridView(category: category)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.paper.ignoresSafeArea())
@@ -194,13 +166,13 @@ struct AlbumsView: View {
         if reduceMotion {
             page
         } else {
-            page.matchedGeometryEffect(id: route, in: photoTransition)
+            page.matchedGeometryEffect(id: category, in: photoTransition)
         }
     }
 
-    private func showPhotos(_ route: PhotoRoute?) {
+    private func showPhotos(_ category: String?) {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.94)) {
-            presentedPhotos = route
+            presentedCategory = category
         }
     }
 
@@ -242,13 +214,11 @@ struct AlbumsView: View {
                 ForEach(photos.indices, id: \.self) { index in
                     let step = Double(index) - center
 
-                    StoredSubjectImage(id: photos[index].id, thumbnail: true)
-                        .scaledToFit()
+                    CombinedSubjectStickerImage(photos[index])
                         .padding(8)
                         .frame(width: width, height: height)
                         .rotationEffect(.degrees(step * 8))
                         .offset(x: width * 0.77 * step, y: abs(step) * 8)
-                        .shadow(color: .black.opacity(0.13), radius: 4, y: 2)
                         .zIndex(-abs(step))
                 }
             }

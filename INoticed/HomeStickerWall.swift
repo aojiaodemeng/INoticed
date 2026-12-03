@@ -1,13 +1,12 @@
 #if os(iOS)
 import SwiftUI
-import UIKit
 
 struct HomeStickerWall<Foreground: View>: View {
     let photos: [SavedSubject]
     let onOpen: (SavedSubject) -> Void
     @ViewBuilder let foreground: () -> Foreground
 
-    @AppStorage("home.stickerWall.positions") private var savedPositions = Data()
+    @AppStorage(SubjectAlbumStore.stickerWallPositionsKey) private var savedPositions = Data()
     @State private var activePhoto: UUID?
     @State private var lastMove: Move?
 
@@ -83,10 +82,13 @@ struct HomeStickerWall<Foreground: View>: View {
                         self.lastMove = nil
                     } label: {
                         Label("撤销移动", systemImage: "arrow.uturn.backward")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Color(.sRGB, white: 0.25, opacity: 0.74), in: Capsule())
                             .frame(minHeight: 44)
-                            .background(.regularMaterial, in: Capsule())
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .padding(.bottom, 4)
@@ -139,48 +141,34 @@ private struct HomePhotoSticker: View {
     @State private var angle: CGFloat = 0
 
     var body: some View {
+        let sticker = CombinedSubjectSticker(photo)
         ZStack {
             Color.clear
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
             if let artwork {
-                let lifted = drag?.isDetached == true
-                VStack(spacing: 0) {
-                    StickerPeelImage(artwork: artwork, curl: curl, angle: angle)
-                        .frame(width: side, height: side - 16)
-                        .shadow(color: .black.opacity(lifted ? 0.20 : 0.12),
-                                radius: lifted ? 6 : 2, y: lifted ? 4 : 1)
-
-                    Text(photo.word ?? "")
-                        .font(.system(.caption, design: .serif, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .padding(.horizontal, 4)
-                        .background(.thinMaterial, in: Capsule())
-                        .opacity(curl > 0 ? 0 : 1)
-                }
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
-                .gesture(peelGesture(stickerSize: artwork.stickerSize(fitting: side - 16))
-                    .exclusively(before: TapGesture().onEnded(onOpen)))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel([photo.word, photo.meaning].compactMap { $0 }.joined(separator: "，"))
-                .accessibilityHint("打开词卡")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { onOpen() }
-                .accessibilityAction(named: Text("向左移动")) { place(offset: CGSize(width: -44, height: 0)) }
-                .accessibilityAction(named: Text("向右移动")) { place(offset: CGSize(width: 44, height: 0)) }
-                .accessibilityAction(named: Text("向上移动")) { place(offset: CGSize(width: 0, height: -44)) }
-                .accessibilityAction(named: Text("向下移动")) { place(offset: CGSize(width: 0, height: 44)) }
-                .position(destination(offset: drag?.offset ?? .zero))
+                StickerPeelImage(artwork: artwork, curl: curl, angle: angle)
+                    .frame(width: side, height: side)
+                    .contentShape(Rectangle())
+                    .gesture(peelGesture(stickerSize: artwork.stickerSize(fitting: side))
+                        .exclusively(before: TapGesture().onEnded(onOpen)))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel([sticker.word, photo.meaning].compactMap { $0 }.joined(separator: "，"))
+                    .accessibilityHint("打开词卡")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onOpen() }
+                    .accessibilityAction(named: Text("向左移动")) { place(offset: CGSize(width: -44, height: 0)) }
+                    .accessibilityAction(named: Text("向右移动")) { place(offset: CGSize(width: 44, height: 0)) }
+                    .accessibilityAction(named: Text("向上移动")) { place(offset: CGSize(width: 0, height: -44)) }
+                    .accessibilityAction(named: Text("向下移动")) { place(offset: CGSize(width: 0, height: 44)) }
+                    .position(destination(offset: drag?.offset ?? .zero))
             }
         }
-        .task(id: photo.id) {
-            guard let data = await album.imageData(for: photo.id, thumbnail: true),
-                  !Task.isCancelled, let image = UIImage(data: data)?.cgImage else { return }
-            artwork = StickerPeelArtwork(thumbnail: image)
+        .task(id: sticker) {
+            let image = await sticker.image(from: album)
+            guard !Task.isCancelled else { return }
+            artwork = image.map(StickerPeelArtwork.init(thumbnail:))
         }
         .onChange(of: isTouching) {
             if !isTouching, drag != nil { finishDrag() }
