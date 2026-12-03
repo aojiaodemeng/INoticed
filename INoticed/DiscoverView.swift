@@ -16,6 +16,7 @@ struct DiscoverView: View {
     private static let cardPaper = Color(red: 1, green: 252.0 / 255, blue: 248.0 / 255)
 
     let homeTransition: Namespace.ID
+    let topInset: CGFloat
 
     @EnvironmentObject private var album: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,56 +32,50 @@ struct DiscoverView: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text("I Noticed")
-                .font(.system(.title, design: .serif, weight: .semibold))
-                .foregroundStyle(Self.roomInk)
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-
-            room
-        }
-        .frame(maxWidth: 440)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            homeControls
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .frame(maxWidth: 440)
-                .frame(maxWidth: .infinity)
-        }
-        .background(Self.roomPaper.ignoresSafeArea())
-        #if os(iOS)
-        .onAppear { roomIsVisible = true }
-        .onDisappear { roomIsVisible = false }
-        .sheet(item: $selectedPhoto) { photo in
-            SubjectDetailView(id: photo.id)
-        }
-        .fullScreenCover(item: $captureSource) { source in
-            SubjectCaptureView(source: source)
-        }
-        .task(id: albumItem) {
-            await loadAlbumItem()
-        }
-        .alert(item: $mediaError) { error in
-            if error == .cameraDenied {
-                Alert(
-                    title: Text(error.title),
-                    message: Text(error.message),
-                    primaryButton: .default(Text("去设置")) {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            openURL(url)
-                        }
-                    },
-                    secondaryButton: .cancel(Text("取消"))
-                )
-            } else {
-                Alert(title: Text(error.title), message: Text(error.message))
+        room
+            .frame(maxWidth: 440)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(iOS)
+            .padding(.top, topInset)
+            .ignoresSafeArea(.container, edges: .top)
+            #endif
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                homeControls
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: 440)
+                    .frame(maxWidth: .infinity)
             }
-        }
-        #endif
+            .background(Self.roomPaper.ignoresSafeArea())
+            #if os(iOS)
+            .onAppear { roomIsVisible = true }
+            .onDisappear { roomIsVisible = false }
+            .sheet(item: $selectedPhoto) { photo in
+                SubjectDetailView(id: photo.id)
+            }
+            .fullScreenCover(item: $captureSource) { source in
+                SubjectCaptureView(source: source)
+            }
+            .task(id: albumItem) {
+                await loadAlbumItem()
+            }
+            .alert(item: $mediaError) { error in
+                if error == .cameraDenied {
+                    Alert(
+                        title: Text(error.title),
+                        message: Text(error.message),
+                        primaryButton: .default(Text("去设置")) {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            }
+                        },
+                        secondaryButton: .cancel(Text("取消"))
+                    )
+                } else {
+                    Alert(title: Text(error.title), message: Text(error.message))
+                }
+            }
+            #endif
     }
 
     private var room: some View {

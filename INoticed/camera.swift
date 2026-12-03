@@ -27,11 +27,31 @@ struct ContentView: View {
     @Namespace private var homeTransition
 
     var body: some View {
+        #if os(iOS)
+        GeometryReader { window in
+            navigation(homeTopInset: window.safeAreaInsets.top)
+        }
+        #else
+        navigation(homeTopInset: 0)
+        #endif
+    }
+
+    private func navigation(homeTopInset: CGFloat) -> some View {
         NavigationStack {
-            DiscoverView(homeTransition: homeTransition)
+            DiscoverView(homeTransition: homeTransition, topInset: homeTopInset)
                 .navigationTitle("首页")
                 #if os(iOS)
-                .toolbar(.hidden, for: .navigationBar)
+                // Keep the bar's height stable while a child zooms in from the home screen.
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .accessibilityHidden(true)
+                    }
+                }
                 #endif
                 .navigationDestination(for: HomeDestination.self) { destination in
                     #if os(iOS) || os(visionOS)
