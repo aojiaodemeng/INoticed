@@ -18,7 +18,7 @@ struct ContentView: View {
 
         var icon: Image {
             switch self {
-            case .discover: Image(systemName: "camera")
+            case .discover: Image("TabCamera")
             case .albums: Image("TabGallery")
             case .companion: Image("TabAI")
             case .profile: Image("TabPerson")

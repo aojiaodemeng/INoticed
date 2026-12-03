@@ -239,12 +239,6 @@ struct AlbumsView: View {
                         .scaledToFit()
                         .padding(8)
                         .frame(width: width, height: height)
-                        .background(DiscoverView.paper)
-                        .clipShape(.rect(cornerRadius: 10))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(.white, lineWidth: 2)
-                        }
                         .rotationEffect(.degrees(step * 8))
                         .offset(x: width * 0.77 * step, y: abs(step) * 8)
                         .shadow(color: .black.opacity(0.13), radius: 4, y: 2)

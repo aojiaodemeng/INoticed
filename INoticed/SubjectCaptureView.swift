@@ -29,7 +29,6 @@ struct SubjectCaptureView: View {
     @State private var capture: Capture?
     @State private var photo: CGImage?
     @State private var artwork: SubjectArtwork?
-    @State private var showsOutline = false
     @State private var showsDetails = false
     @State private var showsExtractionProgress = false
     @State private var processingError: String?
@@ -224,7 +223,7 @@ struct SubjectCaptureView: View {
             image(photo, at: photoPosition)
                 .opacity(showsDetails ? 0 : 1)
 
-            Color.black.opacity(showsOutline && !showsDetails ? 0.28 : 0)
+            Color.black.opacity(artwork != nil && !showsDetails ? 0.28 : 0)
 
             if let artwork {
                 let area = artwork.sourceBounds
@@ -244,16 +243,10 @@ struct SubjectCaptureView: View {
                 let destination = fittedRect(sizeOf(artwork.image), in: hero, fill: false)
                 let frame = showsDetails ? destination : origin
 
-                ZStack {
-                    image(artwork.image, at: CGRect(origin: .zero, size: frame.size))
-                    image(artwork.outline, at: CGRect(origin: .zero, size: frame.size))
-                        .opacity(showsOutline ? 1 : 0)
-                }
-                .frame(width: frame.width, height: frame.height)
-                .position(x: frame.midX, y: frame.midY)
-                .transition(.opacity)
-                .transaction { if reduceMotion { $0.animation = nil } }
-                .accessibilityLabel("提取出的主体")
+                image(artwork.image, at: frame)
+                    .transition(.opacity)
+                    .transaction { if reduceMotion { $0.animation = nil } }
+                    .accessibilityLabel("提取出的主体")
             }
         }
         .frame(width: size.width, height: size.height)
@@ -319,7 +312,6 @@ struct SubjectCaptureView: View {
         let hadLivePreview = needsCamera
         capture = nil
         artwork = nil
-        showsOutline = false
         showsDetails = false
         saveFailed = false
         processingError = nil
@@ -343,14 +335,12 @@ struct SubjectCaptureView: View {
             try Task.checkCancellation()
             withAnimation(.easeOut(duration: 0.18)) {
                 artwork = subject
-                showsOutline = true
             }
 
             async let saving: Void = persist(subject, for: capture.id)
             try await Task.sleep(for: .milliseconds(190))
             withAnimation(.easeInOut(duration: reduceMotion ? 0.13 : 0.36)) {
                 showsDetails = true
-                showsOutline = false
             }
             await saving
         } catch is CancellationError {

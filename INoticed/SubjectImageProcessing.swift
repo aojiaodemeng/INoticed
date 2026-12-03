@@ -1,6 +1,5 @@
 #if os(iOS)
 import CoreImage
-import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -8,7 +7,6 @@ import Vision
 
 nonisolated struct SubjectArtwork: @unchecked Sendable {
     let image: CGImage
-    let outline: CGImage
     let sourceBounds: CGRect
     let png: Data
     let thumbnail: Data
@@ -49,75 +47,126 @@ nonisolated enum SubjectImageProcessing {
         guard let observation = request.results?.first,
               let selected = mainInstance(in: observation, visibleArea: visibleArea) else { throw Failure.subjectMissing }
 
-        let extent = CGRect(x: 0, y: 0, width: source.width, height: source.height)
-        let bitmap = try observation.generateScaledMaskForImage(forInstances: IndexSet(integer: selected.label), from: handler)
-        let mask = CIImage(cvPixelBuffer: bitmap)
+        let maskedBuffer = try observation.generateMaskedImage(
+            ofInstances: IndexSet(integer: selected),
+            from: handler,
+            croppedToInstancesExtent: false
+        )
+        return try outlinedArtwork(CIImage(cvPixelBuffer: maskedBuffer))
+    }
+
+    private static func outlinedArtwork(_ matte: CIImage) throws -> SubjectArtwork {
         let context = CIContext()
-        let radius = max(2, Double(max(source.width, source.height)) * 0.0035)
+        guard let source = context.createCGImage(matte, from: matte.extent) else { throw Failure.renderingFailed }
+        guard let subjectBounds = alphaBounds(of: source, threshold: 8) else { throw Failure.subjectMissing }
 
-        let silhouette = CIFilter.morphologyMaximum()
-        silhouette.inputImage = mask.clampedToExtent()
-        silhouette.radius = Float(radius)
+        let sourceRect = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        // 从同一张透明主体图裁剪，保留插值产生的半透明边缘和在原图中的位置。
+        let cutoutRect = subjectBounds.insetBy(dx: -1, dy: -1).intersection(sourceRect)
+        guard let cutout = source.cropping(to: cutoutRect) else { throw Failure.renderingFailed }
 
-        let outside = CIImage(color: .clear).cropped(to: extent)
-        let subject = CIFilter.blendWithMask()
-        subject.inputImage = CIImage(cgImage: source)
-        subject.backgroundImage = outside
-        subject.maskImage = mask
+        let subjectSize = max(subjectBounds.width, subjectBounds.height)
+        let whiteRadius = max(3, min(22, ceil(subjectSize * 0.022)))
+        let edgeRadius = whiteRadius + max(1, ceil(whiteRadius * 0.22))
+        let padding = max(32, edgeRadius + 2)
+        let canvas = CGRect(
+            x: 0, y: 0, width: cutoutRect.width + 2 * padding, height: cutoutRect.height + 2 * padding
+        )
+        let clear = CIImage(color: .clear).cropped(to: canvas)
+        let subject = CIImage(cgImage: cutout)
+            .transformed(by: CGAffineTransform(translationX: padding, y: padding))
+            .composited(over: clear)
+        let zero = CIVector(x: 0, y: 0, z: 0, w: 0)
+        let alpha = subject.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": zero, "inputGVector": zero, "inputBVector": zero
+        ])
 
-        let border = CIFilter.blendWithMask()
-        border.inputImage = CIImage(color: .white).cropped(to: extent)
-        border.backgroundImage = outside
-        border.maskImage = silhouette.outputImage?.cropped(to: extent)
+        func stroke(_ color: CIColor, radius: CGFloat) -> CIImage {
+            let mask = alpha
+                .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
+                .cropped(to: canvas)
+            return CIImage(color: color).cropped(to: canvas)
+                .applyingFilter("CIBlendWithAlphaMask", parameters: [
+                    kCIInputBackgroundImageKey: clear,
+                    kCIInputMaskImageKey: mask
+                ])
+        }
 
-        let bounds = CGRect(
-            x: selected.bounds.minX * extent.width,
-            y: selected.bounds.minY * extent.height,
-            width: selected.bounds.width * extent.width,
-            height: selected.bounds.height * extent.height
-        ).insetBy(dx: -radius * 3, dy: -radius * 3).integral.intersection(extent)
-        let renderBounds = CGRect(x: bounds.minX, y: extent.height - bounds.maxY, width: bounds.width, height: bounds.height)
+        let white = stroke(.white, radius: whiteRadius)
+        let outline = stroke(CIColor(red: 0.20, green: 0.24, blue: 0.28), radius: edgeRadius)
+        let result = subject.composited(over: white.composited(over: outline)).cropped(to: canvas)
 
-        guard let cutout = subject.outputImage,
-              let white = border.outputImage,
-              let image = context.createCGImage(cutout, from: renderBounds),
-              let outline = context.createCGImage(cutout.composited(over: white), from: renderBounds),
+        guard let rendered = context.createCGImage(result, from: canvas) else { throw Failure.renderingFailed }
+        return try finishArtwork(rendered, sourceSize: sourceRect.size, cutoutRect: cutoutRect, padding: padding)
+    }
+
+    private static func finishArtwork(
+        _ rendered: CGImage,
+        sourceSize: CGSize,
+        cutoutRect: CGRect,
+        padding: CGFloat
+    ) throws -> SubjectArtwork {
+        guard let pixelBounds = alphaBounds(of: rendered),
+              let image = rendered.cropping(to: pixelBounds),
               let png = pngData(image),
               let thumbnail = thumbnail(from: png, maxSize: 360).flatMap(pngData)
         else { throw Failure.renderingFailed }
 
+        // 两次裁剪都以像素左上角为原点，直接映射回拍摄图的坐标。
         return SubjectArtwork(
             image: image,
-            outline: outline,
             sourceBounds: CGRect(
-                x: bounds.minX / extent.width, y: bounds.minY / extent.height,
-                width: bounds.width / extent.width, height: bounds.height / extent.height
+                x: (cutoutRect.minX - padding + pixelBounds.minX) / sourceSize.width,
+                y: (cutoutRect.minY - padding + pixelBounds.minY) / sourceSize.height,
+                width: pixelBounds.width / sourceSize.width,
+                height: pixelBounds.height / sourceSize.height
             ),
             png: png,
             thumbnail: thumbnail
         )
     }
 
-    private struct Instance {
-        var centerWeight = 0.0
-        var minX = Int.max
-        var minY = Int.max
-        var maxX = 0
-        var maxY = 0
-
-        mutating func add(x: Int, y: Int, weight: Double) {
-            centerWeight += weight
-            minX = min(minX, x)
-            minY = min(minY, y)
-            maxX = max(maxX, x)
-            maxY = max(maxY, y)
+    private static func alphaBounds(of image: CGImage, threshold: UInt8 = 0) -> CGRect? {
+        let width = image.width
+        let height = image.height
+        let rowBytes = width * 4
+        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
+        let didDraw = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
+        guard didDraw else { return nil }
+
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        for y in 0..<height {
+            let row = y * rowBytes
+            let start = row + 3
+            let end = row + rowBytes - 1
+            guard let first = stride(from: start, through: end, by: 4).first(where: { pixels[$0] > threshold }),
+                  let last = stride(from: end, through: first, by: -4).first(where: { pixels[$0] > threshold })
+            else { continue }
+            minX = min(minX, (first - start) / 4)
+            maxX = max(maxX, (last - start) / 4)
+            minY = min(minY, y)
+            maxY = y
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
     private static func mainInstance(
         in observation: VNInstanceMaskObservation,
         visibleArea: CGRect
-    ) -> (label: Int, bounds: CGRect)? {
+    ) -> Int? {
         let mask = observation.instanceMask
         guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent8,
               CVPixelBufferLockBaseAddress(mask, .readOnly) == kCVReturnSuccess else { return nil }
@@ -128,7 +177,7 @@ nonisolated enum SubjectImageProcessing {
         let stride = CVPixelBufferGetBytesPerRow(mask)
         guard width > 0, height > 0, let address = CVPixelBufferGetBaseAddress(mask) else { return nil }
         let pixels = address.assumingMemoryBound(to: UInt8.self)
-        var instances = Array(repeating: Instance(), count: 256)
+        var weights = Array(repeating: 0.0, count: 256)
 
         // 用面积和中心权重选出一个显著主体，背景标签为 0。
         let xWeights = (0..<width).map { x -> Double? in
@@ -148,21 +197,15 @@ nonisolated enum SubjectImageProcessing {
                     } else {
                         0.0
                     }
-                    instances[label].add(x: x, y: y, weight: weight)
+                    weights[label] += weight
                 }
             }
         }
 
-        guard let label = observation.allInstances.filter({ instances.indices.contains($0) })
-            .max(by: { instances[$0].centerWeight < instances[$1].centerWeight }),
-              instances[label].centerWeight > 0 else { return nil }
-        let hit = instances[label]
-        return (label, CGRect(
-            x: Double(hit.minX) / Double(width),
-            y: Double(hit.minY) / Double(height),
-            width: Double(hit.maxX - hit.minX + 1) / Double(width),
-            height: Double(hit.maxY - hit.minY + 1) / Double(height)
-        ))
+        guard let label = observation.allInstances.filter({ weights.indices.contains($0) })
+            .max(by: { weights[$0] < weights[$1] }), weights[label] > 0
+        else { return nil }
+        return label
     }
 
     private static func thumbnail(from data: Data, maxSize: Int) -> CGImage? {

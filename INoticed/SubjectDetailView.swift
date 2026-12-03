@@ -14,7 +14,7 @@ struct SubjectDetailView: View {
                 VStack(spacing: 22) {
                     StoredSubjectImage(id: id, thumbnail: false)
                         .scaledToFit()
-                        .frame(maxWidth: 420, minHeight: 200, maxHeight: 380)
+                        .frame(maxWidth: 420, maxHeight: 380)
                         .accessibilityLabel("提取出的主体")
 
                     SubjectWordCard(record: album.subject(id), retry: { album.recognize(id) })

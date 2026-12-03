@@ -51,12 +51,7 @@ struct PhotoWallView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(DiscoverView.paper)
-            .clipShape(.rect(cornerRadius: 13))
-            .overlay {
-                RoundedRectangle(cornerRadius: 13)
-                    .strokeBorder(.white, lineWidth: 3)
-            }
+            .contentShape(Rectangle())
             .rotationEffect(.degrees(tilt(for: photo.id.uuidString)))
             .shadow(color: .black.opacity(0.11), radius: 5, y: 3)
             .accessibilityElement(children: .ignore)
