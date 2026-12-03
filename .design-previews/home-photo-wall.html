@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F5F2">
+  <title>I Noticed · 发现页预览</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --wall: #f7f5f2;
+      --ink: #2e2924;
+      --muted: #6e635a;
+      --accent: #8d4735;
+      --paper: #fffdfa;
+      --line: #dfd7cf;
+      --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--wall); color: var(--ink); font-family: var(--sans); }
+    button { color: inherit; font: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+    button:disabled { cursor: default; opacity: .55; }
+    [hidden] { display: none !important; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(220px, 290px) 408px;
+      gap: clamp(42px, 10vw, 150px);
+      align-items: center;
+      justify-content: center;
+      min-height: 100svh;
+      padding: 24px;
+    }
+    .preview { align-self: center; }
+    .preview h1 { font: 600 35px/1.2 var(--serif); margin: 0 0 12px; letter-spacing: -.04em; }
+    .preview p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
+    .view-switch {
+      display: inline-flex;
+      margin: 24px 0 14px;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+    }
+    .view-switch button { min-height: 37px; padding: 0 13px; border: 0; border-radius: 7px; background: transparent; font-size: 13px; }
+    .view-switch button[aria-pressed="true"] { background: var(--paper); box-shadow: 0 1px 3px #30241c18; font-weight: 650; }
+    .color-note { display: flex; align-items: center; gap: 8px; margin-top: 23px; color: var(--muted); font: 11px/1.4 ui-monospace, monospace; }
+    .color-note::before { content: ""; width: 13px; height: 13px; border: 1px solid #c7bcb0; border-radius: 50%; }
+
+    .device {
+      --sheet-image: url("home-photo-wall-photos.jpg");
+      position: relative;
+      isolation: isolate;
+      width: 100%;
+      min-height: 810px;
+      display: grid;
+      grid-template-rows: auto 1fr auto auto;
+      overflow: hidden;
+      border: 6px solid #312b26;
+      border-radius: 40px;
+      background: var(--wall);
+      box-shadow: 0 22px 55px #3f2c2022, 0 3px 10px #3f2c2014;
+    }
+    .screen-header { padding: 26px 25px 0; }
+    .wordmark { display: block; width: fit-content; font: 600 24px/1 var(--serif); letter-spacing: -.055em; }
+
+    .wall { padding: 24px 24px 10px; min-width: 0; }
+    .wall-heading { display: flex; align-items: end; justify-content: space-between; gap: 8px; margin: 0 0 20px; }
+    .wall-heading h2 { margin: 0; font: 600 31px/1.17 var(--serif); letter-spacing: -.06em; }
+    .text-action { min-height: 44px; margin-bottom: -11px; padding: 0 2px 0 8px; border: 0; background: transparent; color: var(--accent); font-size: 12px; font-weight: 650; white-space: nowrap; }
+    .text-action span { margin-left: 4px; font-size: 15px; }
+
+    .prints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 19px; padding: 0 6px 8px; }
+    .print {
+      position: relative;
+      align-self: start;
+      min-width: 0;
+      padding: 6px 6px 8px;
+      border: 1px solid #e8e0d8;
+      border-radius: 2px;
+      background: var(--paper);
+      text-align: left;
+      box-shadow: 0 3px 6px #523b2715, 0 8px 13px #523b270d;
+      transform: rotate(var(--tilt, 0deg));
+      transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+    .print:nth-child(4n+1) { --tilt: -3deg; }
+    .print:nth-child(4n+2) { --tilt: 3deg; margin-top: 9px; }
+    .print:nth-child(4n+3) { --tilt: 2deg; }
+    .print:nth-child(4n) { --tilt: -2deg; margin-top: 6px; }
+    .print:hover, .print:focus-visible { z-index: 2; transform: translateY(-3px) rotate(0); box-shadow: 0 9px 18px #523b2725; }
+    .print[data-tape]::before {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      top: -7px;
+      left: 50%;
+      width: 39px;
+      height: 13px;
+      background: #decbabcc;
+      clip-path: polygon(2% 0, 100% 2%, 97% 30%, 100% 61%, 97% 100%, 2% 98%, 0 67%, 3% 39%);
+      transform: translateX(-50%) rotate(7deg);
+      pointer-events: none;
+    }
+    .photo { display: block; width: 100%; aspect-ratio: 1.32; background-color: #e3dbd1; background-image: var(--sheet-image); background-repeat: no-repeat; background-size: 300% 264%; background-position: var(--photo-x) var(--photo-y); }
+    .caption { display: flex; gap: 4px 7px; align-items: baseline; justify-content: space-between; padding: 5px 2px 0; }
+    .caption b { font: 600 clamp(13px, 3.4vw, 17px)/1 var(--serif); letter-spacing: -.03em; overflow-wrap: anywhere; }
+    .caption span { color: var(--muted); font-size: 10px; line-height: 1.25; white-space: nowrap; }
+    .arrival { animation: attach 420ms ease-out both; }
+    @keyframes attach {
+      from { opacity: .3; transform: translateY(12px) rotate(6deg) scale(.94); }
+      to { opacity: 1; transform: rotate(var(--tilt, 0deg)); }
+    }
+
+    .empty {
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      min-height: 258px;
+      margin: 32px 0 10px;
+      padding: 20px;
+      border: 1px dashed #cbbdaf;
+      border-radius: 4px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .empty svg { width: 34px; height: 34px; color: #937c67; }
+    .empty strong { font: 600 19px/1.4 var(--serif); color: var(--ink); margin-top: 14px; }
+    .empty p { margin: 7px 0 0; font-size: 12px; line-height: 1.65; }
+
+    .capture { position: relative; align-self: end; padding: 82px 28px 12px; }
+    .ledge {
+      position: absolute;
+      inset: -23px 0 33px;
+      background-image: url("home-photo-wall-ledge.jpg");
+      background-position: center 65%;
+      background-size: cover;
+      mask-image: linear-gradient(to bottom, transparent 0%, black 22%, black 69%, transparent 99%);
+      pointer-events: none;
+    }
+    .capture-buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; position: relative; }
+    .capture-button { position: relative; min-height: 43px; border-radius: 30px; border: 1px solid #c2a797; background: #fff9f2; color: var(--accent); font-size: 13px; font-weight: 700; }
+    .capture-button::before { content: ""; position: absolute; inset: -65px 0 0; }
+    .capture-button.primary { border-color: var(--accent); background: var(--accent); color: #fffdfa; }
+    .capture-button:hover { filter: brightness(.96); }
+
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); padding: 7px 16px max(10px, env(safe-area-inset-bottom)); background: var(--wall); border-top: 1px solid #e4dcd3; }
+    .tab { display: grid; gap: 3px; place-content: center; justify-items: center; min-height: 45px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 10px; }
+    .tab svg, .action-icon { width: 19px; height: 19px; }
+    .tab[aria-current="page"] { color: var(--accent); font-weight: 750; }
+    .tab:hover { background: #e7ddd35e; }
+
+    .dialog {
+      position: absolute;
+      inset: auto 0 0;
+      width: 100%;
+      max-width: none;
+      max-height: 90%;
+      margin: 0;
+      padding: 21px 24px max(25px, env(safe-area-inset-bottom));
+      border: 0;
+      border-radius: 24px 24px 0 0;
+      background: var(--wall);
+      color: var(--ink);
+    }
+    .dialog::backdrop { background: #30241c66; }
+    .dialog-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 16px; }
+    .dialog-header h2 { margin: 0; font: 600 24px/1.25 var(--serif); }
+    .dialog-close { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 50%; background: transparent; font-size: 23px; line-height: 1; }
+    .dialog p { margin: 0 0 17px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .dialog .prints { row-gap: 16px; }
+    .detail-photo { max-width: 216px; margin: 0 auto 17px; border: 7px solid var(--paper); box-shadow: 0 2px 10px #30241c20; }
+    .detail-note { text-align: center; }
+    .dialog-action { display: block; width: 100%; margin-top: 15px; }
+
+    @media (max-width: 720px) {
+      .layout { grid-template-columns: minmax(0, 408px); gap: 0; padding: 0; align-content: start; }
+      .device { grid-row: 1; min-height: max(750px, 100svh); border: 0; border-radius: 0; box-shadow: none; }
+      .preview { margin-top: 8px; padding: 24px; border-top: 1px solid var(--line); }
+      .screen-header { padding-top: max(19px, env(safe-area-inset-top)); }
+    }
+    @media (max-width: 360px) {
+      .wall { padding-inline: 17px; }
+      .prints { column-gap: 12px; }
+      .caption { flex-wrap: wrap; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" hidden aria-hidden="true">
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M8 5h8l2 3h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+    <symbol id="gallery" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 4 3 4-5 5 5"/></symbol>
+    <symbol id="practice" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 1-8 8H5l1.6-3.2A8 8 0 1 1 20 11Z"/><path d="M9 11h6m-3-3v6"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
+  </svg>
+  <main class="layout">
+    <aside class="preview" aria-labelledby="preview-title">
+      <h1 id="preview-title">发现页预览</h1>
+      <p>一面墙放最近学到的词。下方的相机和相册是下一次发现的入口。</p>
+      <div class="view-switch" role="group" aria-label="切换首页预览状态">
+        <button type="button" id="preview-empty" aria-pressed="false">首次打开</button>
+        <button type="button" id="preview-filled" aria-pressed="true">已有照片</button>
+      </div>
+      <p>可以点照片看词卡，也可以模拟一次拍照识词。</p>
+      <div class="color-note">#F7F5F2</div>
+    </aside>
+
+    <section class="device" aria-label="I Noticed 发现页">
+      <header class="screen-header"><span class="wordmark">I Noticed</span></header>
+      <section class="wall" aria-labelledby="wall-title">
+        <div class="wall-heading">
+          <h2 id="wall-title">照片墙</h2>
+          <button type="button" class="text-action" id="show-all">查看全部<span aria-hidden="true">↗</span></button>
+        </div>
+        <div id="wall-prints" class="prints" aria-live="polite"></div>
+        <div id="wall-empty" class="empty" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><use href="#gallery"/></svg>
+          <strong>贴上第一张照片</strong>
+          <p>拍一件身边的东西，<br>看看它用英文怎么说。</p>
+        </div>
+      </section>
+
+      <section class="capture" aria-label="添加照片">
+        <div class="ledge" aria-hidden="true"></div>
+        <div class="capture-buttons">
+          <button type="button" id="camera-action" class="capture-button primary">拍照识词</button>
+          <button type="button" id="album-action" class="capture-button">相册选图</button>
+        </div>
+      </section>
+
+      <nav class="tabs" aria-label="底部导航">
+        <button type="button" class="tab" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><use href="#camera"/></svg>发现</button>
+        <button type="button" class="tab" id="album-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><use href="#gallery"/></svg>图册</button>
+        <button type="button" class="tab" id="practice-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><use href="#practice"/></svg>陪练</button>
+        <button type="button" class="tab" id="profile-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><use href="#person"/></svg>我的</button>
+      </nav>
+
+      <dialog class="dialog" id="sheet" aria-labelledby="sheet-title">
+        <div class="dialog-header"><h2 id="sheet-title"></h2><form method="dialog"><button type="submit" class="dialog-close" aria-label="关闭">×</button></form></div>
+        <div id="sheet-content"></div>
+      </dialog>
+    </section>
+  </main>
+  <script>
+    const samples = [
+      { word: "mug", meaning: "马克杯" },
+      { word: "armchair", meaning: "扶手椅" },
+      { word: "notebook", meaning: "笔记本" },
+      { word: "pear", meaning: "梨" },
+      { word: "lamp", meaning: "台灯" },
+      { word: "fern", meaning: "蕨类植物" }
+    ];
+
+    const wallPrints = document.querySelector("#wall-prints");
+    const wallEmpty = document.querySelector("#wall-empty");
+    const showAll = document.querySelector("#show-all");
+    const previewEmpty = document.querySelector("#preview-empty");
+    const previewFilled = document.querySelector("#preview-filled");
+    const sheet = document.querySelector("#sheet");
+    const sheetTitle = document.querySelector("#sheet-title");
+    const sheetContent = document.querySelector("#sheet-content");
+    let saved = [0, 1, 2, 3];
+
+    function makePhoto(index) {
+      const photo = document.createElement("span");
+      photo.className = "photo";
+      photo.style.setProperty("--photo-x", (index % 3) * 50 + "%");
+      photo.style.setProperty("--photo-y", index < 3 ? "0%" : "100%");
+      photo.setAttribute("aria-hidden", "true");
+      return photo;
+    }
+
+    function makePrint(index, order, newIndex) {
+      const sample = samples[index];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "print";
+      if (order === 0 || order === 3) button.dataset.tape = "";
+      if (index === newIndex) button.classList.add("arrival");
+
+      const caption = document.createElement("span");
+      caption.className = "caption";
+      const word = document.createElement("b");
+      word.textContent = sample.word;
+      word.lang = "en";
+      const meaning = document.createElement("span");
+      meaning.textContent = sample.meaning;
+      caption.append(word, meaning);
+      button.append(makePhoto(index), caption);
+      button.addEventListener("click", () => showDetail(index));
+      return button;
+    }
+
+    function renderWall(newIndex) {
+      const hasPhotos = saved.length > 0;
+      wallEmpty.hidden = hasPhotos;
+      wallPrints.hidden = !hasPhotos;
+      showAll.hidden = !hasPhotos;
+      previewEmpty.setAttribute("aria-pressed", String(!hasPhotos));
+      previewFilled.setAttribute("aria-pressed", String(hasPhotos));
+      wallPrints.replaceChildren(...saved.slice(0, 4).map((index, order) => makePrint(index, order, newIndex)));
+    }
+
+    function resetWall(state) {
+      saved = state === "empty" ? [] : [0, 1, 2, 3];
+      renderWall();
+    }
+
+    function showSheet(title, ...nodes) {
+      sheetTitle.textContent = title;
+      sheetContent.replaceChildren(...nodes);
+      if (!sheet.open) sheet.showModal();
+      sheet.querySelector(".dialog-close").focus();
+    }
+
+    function paragraph(text, className) {
+      const node = document.createElement("p");
+      if (className) node.className = className;
+      node.textContent = text;
+      return node;
+    }
+
+    function showDetail(index) {
+      const sample = samples[index];
+      const photo = makePhoto(index);
+      photo.classList.add("detail-photo");
+      showSheet(sample.word, photo, paragraph(sample.meaning + " · 已存入图册", "detail-note"));
+      sheetTitle.lang = "en";
+    }
+
+    function openAlbum() {
+      sheetTitle.removeAttribute("lang");
+      if (!saved.length) {
+        showSheet("图册", paragraph("拍下或选中的照片会保存到这里。"));
+        return;
+      }
+      const prints = document.createElement("div");
+      prints.className = "prints";
+      prints.append(...saved.map((index, order) => makePrint(index, order)));
+      showSheet("图册 · 全部照片", prints);
+    }
+
+    function openCapture(source) {
+      sheetTitle.removeAttribute("lang");
+      const unusedIndex = samples.findIndex((_, index) => !saved.includes(index));
+      const index = unusedIndex < 0 ? saved[saved.length - 1] : unusedIndex;
+      const photo = makePhoto(index);
+      photo.classList.add("detail-photo");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "capture-button primary dialog-action";
+      button.textContent = "识词并贴上照片墙";
+      button.addEventListener("click", () => {
+        saved = [index, ...saved.filter((item) => item !== index)];
+        sheet.close();
+        renderWall(index);
+      });
+      showSheet(source, photo, paragraph("用这张示例照片体验识词后的首页。", "detail-note"), button);
+    }
+
+    previewEmpty.addEventListener("click", () => resetWall("empty"));
+    previewFilled.addEventListener("click", () => resetWall("filled"));
+    showAll.addEventListener("click", openAlbum);
+    document.querySelector("#album-tab").addEventListener("click", openAlbum);
+    document.querySelector("#camera-action").addEventListener("click", () => openCapture("拍照识词"));
+    document.querySelector("#album-action").addEventListener("click", () => openCapture("相册选图"));
+    document.querySelector("#practice-tab").addEventListener("click", () => {
+      sheetTitle.removeAttribute("lang");
+      showSheet("陪练", paragraph("这份预览演示发现页和照片墙。"));
+    });
+    document.querySelector("#profile-tab").addEventListener("click", () => {
+      sheetTitle.removeAttribute("lang");
+      showSheet("我的", paragraph("这份预览演示发现页和照片墙。"));
+    });
+
+    renderWall();
+  </script>
+</body>
+</html>

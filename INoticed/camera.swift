@@ -71,8 +71,7 @@ struct ContentView: View {
                     .toolbar(.hidden, for: .navigationBar)
                     #endif
             case .companion:
-                Text("AI 陪练")
-                    .navigationTitle("AI 陪练")
+                StickerPeelDemoView()
             case .profile:
                 ProfileView()
                     #if os(iOS)

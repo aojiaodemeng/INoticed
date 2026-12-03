@@ -114,7 +114,7 @@ struct AlbumsView: View {
         #if os(iOS)
         if #available(iOS 18.0, *), !reduceMotion {
             NavigationLink {
-                PhotoWallView(photos: route.photos)
+                wallPage(route)
                     .navigationTitle(route.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
@@ -179,7 +179,7 @@ struct AlbumsView: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            PhotoWallView(photos: route.photos)
+            wallPage(route)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.paper.ignoresSafeArea())
@@ -188,6 +188,20 @@ struct AlbumsView: View {
             wall
         } else {
             wall.matchedGeometryEffect(id: route.source, in: wallTransition)
+        }
+    }
+
+    @ViewBuilder
+    private func wallPage(_ route: WallRoute) -> some View {
+        switch route.source {
+        case .all:
+            #if os(iOS)
+            AllPhotosView()
+            #else
+            PhotoWallView(photos: route.photos)
+            #endif
+        case .album:
+            PhotoWallView(photos: route.photos)
         }
     }
 

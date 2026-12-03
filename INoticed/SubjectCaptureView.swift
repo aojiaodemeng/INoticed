@@ -240,7 +240,11 @@ struct SubjectCaptureView: View {
                     width: width,
                     height: max(1, size.height * 0.44)
                 )
-                let destination = fittedRect(sizeOf(artwork.image), in: hero, fill: false)
+                let destination = fittedRect(
+                    sizeOf(artwork.image),
+                    in: hero.insetBy(dx: hero.width * 0.14, dy: hero.height * 0.14),
+                    fill: false
+                )
                 let frame = showsDetails ? destination : origin
 
                 image(artwork.image, at: frame)
@@ -257,6 +261,7 @@ struct SubjectCaptureView: View {
     private func image(_ image: CGImage, at rect: CGRect) -> some View {
         Image(decorative: image, scale: 1)
             .resizable()
+            .interpolation(.high)
             .frame(width: rect.width, height: rect.height)
             .position(x: rect.midX, y: rect.midY)
     }

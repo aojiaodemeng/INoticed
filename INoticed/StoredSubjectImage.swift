@@ -15,7 +15,7 @@ struct StoredSubjectImage: View {
     var body: some View {
         Group {
             if let image {
-                image.resizable()
+                image.resizable().interpolation(.high)
             } else {
                 Color.clear
             }

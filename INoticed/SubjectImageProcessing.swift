@@ -68,7 +68,8 @@ nonisolated enum SubjectImageProcessing {
         let subjectSize = max(subjectBounds.width, subjectBounds.height)
         let whiteRadius = max(3, min(22, ceil(subjectSize * 0.022)))
         let edgeRadius = whiteRadius + max(1, ceil(whiteRadius * 0.22))
-        let padding = max(32, edgeRadius + 2)
+        let smoothingRadius = max(0.7, min(2.8, subjectSize * 0.0022))
+        let padding = max(32, edgeRadius + ceil(smoothingRadius * 3) + 2)
         let canvas = CGRect(
             x: 0, y: 0, width: cutoutRect.width + 2 * padding, height: cutoutRect.height + 2 * padding
         )
@@ -82,8 +83,15 @@ nonisolated enum SubjectImageProcessing {
         ])
 
         func stroke(_ color: CIColor, radius: CGFloat) -> CIImage {
+            // 平滑膨胀蒙版的像素台阶，再收紧 Alpha 过渡，让描边保持实边。
             let mask = alpha
                 .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: smoothingRadius])
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 2),
+                    "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: -0.5)
+                ])
+                .applyingFilter("CIColorClamp")
                 .cropped(to: canvas)
             return CIImage(color: color).cropped(to: canvas)
                 .applyingFilter("CIBlendWithAlphaMask", parameters: [
@@ -93,7 +101,7 @@ nonisolated enum SubjectImageProcessing {
         }
 
         let white = stroke(.white, radius: whiteRadius)
-        let outline = stroke(CIColor(red: 0.20, green: 0.24, blue: 0.28), radius: edgeRadius)
+        let outline = stroke(CIColor(red: 0.20, green: 0.24, blue: 0.28, alpha: 0.10), radius: edgeRadius)
         let result = subject.composited(over: white.composited(over: outline)).cropped(to: canvas)
 
         guard let rendered = context.createCGImage(result, from: canvas) else { throw Failure.renderingFailed }
