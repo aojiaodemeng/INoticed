@@ -1,201 +1,231 @@
 import SwiftUI
 
+#if os(iOS)
+import AVFoundation
+import PhotosUI
+import UIKit
+#endif
+
 struct DiscoverView: View {
-    struct Scene: Identifiable {
-        let title: String
-        let symbol: String
-        let count: Int
-
-        var id: String { title }
-    }
-
     static let accent = Color(red: 167.0 / 255, green: 73.0 / 255, blue: 50.0 / 255)
+    static let paper = Color(red: 250.0 / 255, green: 243.0 / 255, blue: 233.0 / 255)
 
-    // 静态样式稿只展示一个已有词汇的场景。
-    static let sampleScenes = [
-        Scene(title: "家居家具", symbol: "chair.lounge", count: 1)
-    ]
+    let isSelected: Bool
 
-    let scenes: [Scene]
+    @State private var roomIsVisible = false
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var wordmarkSize = 58.0
-
-    private let paper = Color(red: 250.0 / 255, green: 243.0 / 255, blue: 233.0 / 255)
-    private let surface = Color(red: 1, green: 249.0 / 255, blue: 242.0 / 255)
-    private let ink = Color(red: 48.0 / 255, green: 36.0 / 255, blue: 28.0 / 255)
-    private let mutedInk = Color(red: 107.0 / 255, green: 86.0 / 255, blue: 74.0 / 255)
+    #if os(iOS)
+    @Environment(\.openURL) private var openURL
+    @State private var cameraRequestInProgress = false
+    @State private var albumItem: PhotosPickerItem?
+    @State private var captureSource: SubjectCaptureView.Source?
+    @State private var mediaError: MediaError?
+    #endif
 
     var body: some View {
-        ScrollView {
-            content
+        room
+            .ignoresSafeArea()
+        .onAppear { roomIsVisible = true }
+        .onDisappear { roomIsVisible = false }
+        #if os(iOS)
+        .toolbarBackground(.hidden, for: .tabBar)
+        .fullScreenCover(item: $captureSource) { source in
+            SubjectCaptureView(source: source)
         }
-        .background(paper.ignoresSafeArea())
-        .foregroundStyle(ink)
-    }
-
-    private var content: some View {
-        let populatedScenes = scenes.filter { $0.count > 0 }
-
-        return VStack(alignment: .leading, spacing: 0) {
-            masthead
-                .padding(.bottom, 24)
-
-            VStack(spacing: 12) {
-                cover
-                captureActions
+        .task(id: albumItem) {
+            await loadAlbumItem()
+        }
+        .alert(item: $mediaError) { error in
+            if error == .cameraDenied {
+                Alert(
+                    title: Text(error.title),
+                    message: Text(error.message),
+                    primaryButton: .default(Text("去设置")) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            } else {
+                Alert(title: Text(error.title), message: Text(error.message))
             }
-
-            if !populatedScenes.isEmpty {
-                sceneDirectory(populatedScenes)
-                    .padding(.top, 35)
-            }
         }
-        .frame(maxWidth: 510)
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 28)
-        .frame(maxWidth: .infinity)
+        #endif
     }
 
-    private var masthead: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("I Noticed")
-                .font(.system(size: wordmarkSize, weight: .regular, design: .serif))
-                .italic()
-                .tracking(-2.4)
-                .accessibilityAddTraits(.isHeader)
+    private var room: some View {
+        GeometryReader { geometry in
+            let layout = RoomLayout(viewport: geometry.size)
 
-            Text("所见即所学")
-                .font(.subheadline)
-                .tracking(2.3)
-                .foregroundStyle(mutedInk)
-                .padding(.top, 3)
-        }
-    }
-
-    private var cover: some View {
-        Color.clear
-            .aspectRatio(1.82, contentMode: .fit)
-            .background {
-                GeometryReader { geometry in
-                    Image("DiscoverCover")
-                        .resizable()
+            ZStack {
+                if layout.width < geometry.size.width {
+                    roomImage
                         .scaledToFill()
-                        .frame(
-                            width: geometry.size.width,
-                            height: geometry.size.height,
-                            alignment: .bottom
-                        )
+                        .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
+                        .blur(radius: 26, opaque: true)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityHidden(true)
-            }
-            .overlay {
-                SubjectCorners()
-                    .stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
-                    .accessibilityHidden(true)
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("armchair")
-                        .font(.system(.callout, design: .serif, weight: .semibold))
-                    Text("扶手椅")
-                        .font(.caption2)
-                        .foregroundStyle(mutedInk)
+
+                ZStack {
+                    roomBackground(layout)
+                    captureEntries(layout)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(paper, in: RoundedRectangle(cornerRadius: 8))
-                .padding(12)
-                .accessibilityElement(children: .combine)
+                .frame(width: layout.width, height: geometry.size.height)
             }
-            .clipShape(.rect(cornerRadius: 14))
-            .accessibilityElement(children: .contain)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .background(Self.paper)
     }
 
-    private var captureActions: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
+    private var roomImage: Image {
+        Image("ReadingRoomStill").resizable()
+    }
 
-        return layout {
-            Label("拍照学英语", systemImage: "camera.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 15)
-                .frame(maxWidth: .infinity, minHeight: 51)
-                .background(Self.accent, in: RoundedRectangle(cornerRadius: 12))
+    private func roomBackground(_ layout: RoomLayout) -> some View {
+        VStack(spacing: 0) {
+            // 墙面和地毯吸收屏幕比例差，人物和桌面入口保留原图比例。
+            roomImage
+                .frame(width: layout.width, height: layout.wallHeight / RoomLayout.wallFraction)
+                .frame(width: layout.width, height: layout.wallHeight, alignment: .top)
+                .clipped()
 
-            Label("从相册选", systemImage: "photo")
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 13)
-                .padding(.vertical, 15)
-                .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, minHeight: 51)
-                .background(surface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(ink.opacity(0.10))
-                }
+            roomImage
+                .frame(width: layout.width, height: layout.imageHeight)
+                .frame(width: layout.width, height: layout.imageHeight - layout.wallImageHeight, alignment: .bottom)
+                .frame(width: layout.width, height: layout.imageHeight - layout.wallImageHeight - layout.floorImageHeight, alignment: .top)
+                .clipped()
+
+            roomImage
+                .frame(width: layout.width, height: layout.floorHeight / RoomLayout.floorFraction)
+                .frame(width: layout.width, height: layout.floorHeight, alignment: .bottom)
+                .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func captureEntries(_ layout: RoomLayout) -> some View {
+        #if os(iOS)
+        Button(action: openCamera) {
+            objectHitArea(width: layout.width * 0.23, height: layout.imageHeight * 0.115)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("拍照")
+        .position(x: layout.width * 0.239, y: layout.y(0.76))
+
+        PhotosPicker(selection: $albumItem, matching: .images) {
+            objectHitArea(width: layout.width * 0.39, height: layout.imageHeight * 0.11)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("打开系统相册")
+        .position(x: layout.width * 0.578, y: layout.y(0.768))
+        #endif
+    }
+
+    private func objectHitArea(width: CGFloat, height: CGFloat) -> some View {
+        Color.clear
+            .frame(width: max(width, 44), height: max(height, 44))
+            .contentShape(Rectangle())
+    }
+
+    private struct RoomLayout {
+        static let imageAspect: CGFloat = 984.0 / 1599.0
+        static let wallFraction: CGFloat = 0.32
+        static let floorFraction: CGFloat = 0.16
+
+        let width: CGFloat
+        let imageHeight: CGFloat
+        let wallHeight: CGFloat
+        let floorHeight: CGFloat
+
+        var wallImageHeight: CGFloat { imageHeight * Self.wallFraction }
+        var floorImageHeight: CGFloat { imageHeight * Self.floorFraction }
+
+        init(viewport: CGSize) {
+            width = min(viewport.width * 1.16, viewport.height * Self.imageAspect)
+            imageHeight = width / Self.imageAspect
+            let extraHeight = max(0, viewport.height - imageHeight)
+            wallHeight = imageHeight * Self.wallFraction + extraHeight * 0.45
+            floorHeight = imageHeight * Self.floorFraction + extraHeight * 0.55
+        }
+
+        func y(_ imagePosition: CGFloat) -> CGFloat {
+            wallHeight + imageHeight * imagePosition - wallImageHeight
         }
     }
 
-    private func sceneDirectory(_ scenes: [Scene]) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("场景分类")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(mutedInk)
-                .accessibilityAddTraits(.isHeader)
+    #if os(iOS)
+    private enum MediaError: String, Identifiable {
+        case cameraUnavailable
+        case cameraDenied
+        case albumReadFailed
 
-            ForEach(scenes) { scene in
-                sceneCard(scene)
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .cameraUnavailable: "相机不可用"
+            case .cameraDenied: "需要相机权限"
+            case .albumReadFailed: "无法打开图片"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .cameraUnavailable: "你可以从相册选一张图片。"
+            case .cameraDenied: "在系统设置中允许 I Noticed 使用相机，或从相册选图。"
+            case .albumReadFailed: "请从相册重新选择一张图片。"
             }
         }
     }
 
-    private func sceneCard(_ scene: Scene) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: scene.symbol)
-                .font(.body.weight(.medium))
-                .foregroundStyle(Self.accent)
-                .frame(width: 32, height: 32)
-                .background(Self.accent.opacity(0.09), in: Circle())
-                .accessibilityHidden(true)
+    private func openCamera() {
+        guard !cameraRequestInProgress else { return }
 
-            Text(scene.title)
-                .font(.subheadline.weight(.semibold))
-
-            Text("\(scene.count) 个词")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(mutedInk)
-                .padding(.leading, 8)
+        guard AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil else {
+            mediaError = .cameraUnavailable
+            return
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 16)
-        .padding(.vertical, 8)
-        .background(Self.accent.opacity(0.065), in: Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(scene.title)，\(scene.count) 个词")
-    }
-}
 
-private struct SubjectCorners: Shape {
-    func path(in rect: CGRect) -> Path {
-        let left = rect.width * 0.36
-        let right = rect.width * 0.89
-        let top = rect.height * 0.075
-        let bottom = rect.height * 0.91
-        let length: CGFloat = 12
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            captureSource = SubjectCaptureView.Source(photo: nil)
+        case .notDetermined:
+            cameraRequestInProgress = true
+            Task {
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                cameraRequestInProgress = false
+                guard roomIsVisible, isSelected else { return }
 
-        return Path { path in
-            for (x, horizontal) in [(left, length), (right, -length)] {
-                for (y, vertical) in [(top, length), (bottom, -length)] {
-                    path.move(to: CGPoint(x: x, y: y + vertical))
-                    path.addLine(to: CGPoint(x: x, y: y))
-                    path.addLine(to: CGPoint(x: x + horizontal, y: y))
+                if granted {
+                    captureSource = SubjectCaptureView.Source(photo: nil)
+                } else {
+                    mediaError = .cameraDenied
                 }
             }
+        default:
+            mediaError = .cameraDenied
         }
     }
+
+    private func loadAlbumItem() async {
+        guard let item = albumItem else { return }
+
+        let data = try? await item.loadTransferable(type: Data.self)
+        guard !Task.isCancelled, albumItem == item else { return }
+
+        albumItem = nil
+        guard roomIsVisible, isSelected else { return }
+        if let data {
+            captureSource = SubjectCaptureView.Source(photo: data)
+        } else {
+            mediaError = .albumReadFailed
+        }
+    }
+    #endif
 }
