@@ -74,8 +74,10 @@ struct ContentView: View {
                 Text("AI 陪练")
                     .navigationTitle("AI 陪练")
             case .profile:
-                Text("关于 I Noticed")
-                    .navigationTitle("我的")
+                ProfileView()
+                    #if os(iOS)
+                    .toolbar(.hidden, for: .navigationBar)
+                    #endif
             }
         }
         .tint(DiscoverView.accent)
