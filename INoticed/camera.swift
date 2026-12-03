@@ -1,84 +1,72 @@
 import SwiftUI
 
-struct ContentView: View {
-    private enum Tab: CaseIterable {
-        case discover
-        case albums
-        case companion
-        case profile
+enum HomeDestination: CaseIterable, Hashable {
+    case companion
+    case albums
+    case profile
 
-        var title: LocalizedStringKey {
-            switch self {
-            case .discover: "发现"
-            case .albums: "图册"
-            case .companion: "陪练"
-            case .profile: "我的"
-            }
-        }
-
-        var icon: Image {
-            switch self {
-            case .discover: Image("TabCamera")
-            case .albums: Image("TabGallery")
-            case .companion: Image("TabAI")
-            case .profile: Image("TabPerson")
-            }
+    var title: LocalizedStringKey {
+        switch self {
+        case .companion: "陪聊"
+        case .albums: "图册"
+        case .profile: "个人"
         }
     }
 
-    @State private var selectedTab: Tab = .discover
+    var icon: Image {
+        switch self {
+        case .companion: Image("TabAI")
+        case .albums: Image("TabGallery")
+        case .profile: Image("TabPerson")
+        }
+    }
+}
+
+struct ContentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var homeTransition
 
     var body: some View {
-        Group {
-            if #available(iOS 18.0, macOS 15.0, visionOS 2.0, *) {
-                TabView(selection: $selectedTab) {
-                    ForEach(Tab.allCases, id: \.self) { tab in
-                        SwiftUI.Tab(value: tab) {
-                            page(for: tab)
-                        } label: {
-                            tab.icon
-                        }
-                        .accessibilityLabel(tab.title)
-                    }
-                }
-            } else {
-                TabView(selection: $selectedTab) {
-                    ForEach(Tab.allCases, id: \.self) { tab in
-                        page(for: tab)
-                            .tabItem {
-                                tab.icon
-                                    .accessibilityLabel(tab.title)
-                            }
-                            .tag(tab)
-                    }
-                }
-            }
-        }
-        .tint(Color(red: 71.0 / 255, green: 105.0 / 255, blue: 85.0 / 255))
-    }
-
-    private func page(for tab: Tab) -> some View {
         NavigationStack {
-            switch tab {
-            case .discover:
-                DiscoverView(isSelected: selectedTab == .discover)
-                    #if os(iOS)
-                    .toolbar(.hidden, for: .navigationBar)
+            DiscoverView(homeTransition: homeTransition)
+                .navigationTitle("首页")
+                #if os(iOS)
+                .toolbar(.hidden, for: .navigationBar)
+                #endif
+                .navigationDestination(for: HomeDestination.self) { destination in
+                    #if os(iOS) || os(visionOS)
+                    if #available(iOS 18.0, visionOS 2.0, *), !reduceMotion {
+                        page(for: destination)
+                            .navigationTransition(.zoom(sourceID: destination, in: homeTransition))
+                    } else {
+                        page(for: destination)
+                    }
+                    #else
+                    page(for: destination)
                     #endif
-            case .albums:
-                AlbumsView()
-                    #if os(iOS)
-                    .toolbar(.hidden, for: .navigationBar)
-                    #endif
-            case .companion:
-                StickerPeelDemoView()
-            case .profile:
-                ProfileView()
-                    #if os(iOS)
-                    .toolbar(.hidden, for: .navigationBar)
-                    #endif
-            }
+                }
         }
         .tint(DiscoverView.accent)
+    }
+
+    @ViewBuilder
+    private func page(for destination: HomeDestination) -> some View {
+        switch destination {
+        case .companion:
+            StickerPeelDemoView()
+                .navigationTitle(destination.title)
+                #if os(iOS)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
+        case .albums:
+            AlbumsView()
+        case .profile:
+            ProfileView()
+                .navigationTitle(destination.title)
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
+        }
     }
 }

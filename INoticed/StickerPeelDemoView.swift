@@ -13,9 +13,7 @@ struct StickerPeelDemoView: View {
     @State private var dragOffset: CGSize = .zero
 
     private struct PeelTouch {
-        let start: CGPoint
         let outward: CGVector
-        var didHold = false
         var detachTranslation: CGSize?
     }
 
@@ -25,7 +23,7 @@ struct StickerPeelDemoView: View {
                 Text("贴纸卷边")
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("按住贴纸边缘，向中心滑动揭起。揭下后拖到新位置，松手贴回。")
+                Text("在贴纸上滑动即可揭起。拖到新位置后，松手贴回。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -51,7 +49,6 @@ struct StickerPeelDemoView: View {
             .frame(maxWidth: 460)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle("AI 陪练")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -62,27 +59,12 @@ struct StickerPeelDemoView: View {
             }
         }
         .onDisappear { finishDrag() }
-        .task(id: touch?.start) {
-            guard let start = touch?.start else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-            } catch {
-                return
-            }
-            guard let currentTouch = touch, currentTouch.start == start else { return }
-            touch?.didHold = true
-            angle = atan2(currentTouch.outward.dy, -currentTouch.outward.dx)
-            withAnimation(motion) {
-                curl = 0.18
-            }
-        }
     }
 
     private var paper: some View {
         GeometryReader { geometry in
             let size = geometry.size
             let side = min(size.width, size.height) * 0.65
-            let restingCenter = center(in: size, side: side, translation: .zero)
             let lift = touch?.detachTranslation != nil
 
             ZStack {
@@ -98,7 +80,7 @@ struct StickerPeelDemoView: View {
                     .scaleEffect(lift ? 1.03 : 1)
                     .animation(motion, value: lift)
                     .contentShape(PeelOutline(sample: sample), eoFill: true)
-                    .gesture(peelGesture(center: restingCenter, side: side, size: size))
+                    .gesture(peelGesture(side: side, size: size))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(sample.title)贴纸")
                     .accessibilityAction(named: Text("预览卷边")) {
@@ -126,32 +108,24 @@ struct StickerPeelDemoView: View {
         )
     }
 
-    private func peelGesture(center: CGPoint, side: CGFloat, size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named("stickerPaper"))
+    private func peelGesture(side: CGFloat, size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .named("stickerPaper"))
             .updating($isTouching) { _, state, _ in state = true }
             .onChanged { value in
                 let translation = value.translation
                 if touch == nil {
-                    guard hypot(translation.width, translation.height) < 10 else { return }
-                    let dx = value.startLocation.x - center.x
-                    let dy = value.startLocation.y - center.y
-                    let distance = hypot(dx, dy)
-                    let outward = distance > 12
-                        ? CGVector(dx: dx / distance, dy: dy / distance)
-                        : CGVector(dx: 0.6, dy: -0.8)
-                    touch = PeelTouch(start: value.startLocation, outward: outward)
+                    let distance = hypot(translation.width, translation.height)
+                    guard distance > 0 else { return }
+                    let outward = CGVector(dx: -translation.width / distance, dy: -translation.height / distance)
+                    angle = atan2(outward.dy, -outward.dx)
+                    touch = PeelTouch(outward: outward)
                 }
-                guard let touch else { return }
-                guard touch.didHold else {
-                    if hypot(translation.width, translation.height) >= 10 {
-                        self.touch = nil
-                    }
-                    return
+                if let touch {
+                    advancePeel(touch, translation: translation, side: side)
                 }
-                advancePeel(touch, translation: translation, side: side)
             }
             .onEnded { value in
-                if let touch, touch.didHold {
+                if let touch {
                     advancePeel(touch, translation: value.translation, side: side)
                     if self.touch?.detachTranslation != nil {
                         let destination = self.center(in: size, side: side, translation: dragOffset)
@@ -170,14 +144,12 @@ struct StickerPeelDemoView: View {
             let bounds = sample.bounds(in: CGRect(x: 0, y: 0, width: side, height: side))
             let peelDistance = hypot(bounds.width * touch.outward.dx, bounds.height * touch.outward.dy) * 0.55
             let inward = -(translation.width * touch.outward.dx + translation.height * touch.outward.dy)
-            guard inward >= peelDistance else {
-                curl = 0.18 + 0.34 * max(0, inward / peelDistance)
-                return
-            }
+            let progress = min(1, max(0, inward / peelDistance))
+            curl = 0.18 + 0.34 * progress
+            guard inward >= peelDistance else { return }
             let fraction = peelDistance / inward
             detach = CGSize(width: translation.width * fraction, height: translation.height * fraction)
             self.touch?.detachTranslation = detach
-            curl = 0
         }
         dragOffset = CGSize(width: translation.width - detach.width, height: translation.height - detach.height)
     }

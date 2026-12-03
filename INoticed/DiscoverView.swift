@@ -15,14 +15,14 @@ struct DiscoverView: View {
     private static let roomAccent = Color(red: 137.0 / 255, green: 68.0 / 255, blue: 48.0 / 255)
     private static let cardPaper = Color(red: 1, green: 252.0 / 255, blue: 248.0 / 255)
 
-    let isSelected: Bool
+    let homeTransition: Namespace.ID
 
     @EnvironmentObject private var album: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var roomIsVisible = false
 
     #if os(iOS)
     @Environment(\.openURL) private var openURL
+    @State private var roomIsVisible = false
     @State private var cameraRequestInProgress = false
     @State private var albumItem: PhotosPickerItem?
     @State private var captureSource: SubjectCaptureView.Source?
@@ -41,18 +41,20 @@ struct DiscoverView: View {
                 .padding(.top, 8)
 
             room
-
-            #if os(iOS)
-            captureEntries
-            #endif
         }
         .frame(maxWidth: 440)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            homeControls
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
+        }
         .background(Self.roomPaper.ignoresSafeArea())
+        #if os(iOS)
         .onAppear { roomIsVisible = true }
         .onDisappear { roomIsVisible = false }
-        #if os(iOS)
-        .toolbarBackground(Self.roomPaper, for: .tabBar)
         .sheet(item: $selectedPhoto) { photo in
             SubjectDetailView(id: photo.id)
         }
@@ -213,49 +215,97 @@ struct DiscoverView: View {
         .accessibilityLabel([photo.word, photo.meaning].compactMap { $0 }.joined(separator: "，"))
     }
 
-    #if os(iOS)
-    private var captureEntries: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) {
+    private var homeControls: some View {
+        HStack(spacing: 0) {
+            #if os(iOS)
+            controlGroup {
                 albumButton
                 cameraButton
             }
-            VStack(alignment: .trailing, spacing: 9) {
-                albumButton
-                cameraButton
+            #endif
+
+            Spacer(minLength: 14)
+
+            controlGroup {
+                ForEach(HomeDestination.allCases, id: \.self) { destination in
+                    NavigationLink(value: destination) {
+                        destinationIcon(destination)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(destination.title)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.horizontal, 19)
-        .padding(.bottom, 16)
     }
 
+    @ViewBuilder
+    private func destinationIcon(_ destination: HomeDestination) -> some View {
+        let icon = destination.icon
+            .resizable()
+            .scaledToFit()
+            .frame(width: 24, height: 24)
+            .foregroundStyle(Self.roomInk)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+
+        #if os(iOS) || os(visionOS)
+        if #available(iOS 18.0, visionOS 2.0, *), !reduceMotion {
+            icon.matchedTransitionSource(id: destination, in: homeTransition) { source in
+                source.clipShape(RoundedRectangle(cornerRadius: 18))
+            }
+        } else {
+            icon
+        }
+        #else
+        icon
+        #endif
+    }
+
+    @ViewBuilder
+    private func controlGroup(@ViewBuilder content: () -> some View) -> some View {
+        let group = HStack(spacing: 2, content: content)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 4)
+
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            group.glassEffect(.regular, in: Capsule())
+        } else {
+            group
+                .background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(Self.roomInk.opacity(0.08), lineWidth: 1) }
+                .shadow(color: Self.roomInk.opacity(0.12), radius: 8, y: 3)
+        }
+        #else
+        group.background(.regularMaterial, in: Capsule())
+        #endif
+    }
+
+    #if os(iOS)
     private var albumButton: some View {
         PhotosPicker(selection: $albumItem, matching: .images) {
-            captureLabel("相册选图", systemImage: "photo", primary: false)
+            Image(systemName: "photo.badge.plus")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(Self.roomAccent)
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("从相册选图")
     }
 
     private var cameraButton: some View {
         Button(action: openCamera) {
-            captureLabel("拍照识词", systemImage: "camera", primary: true)
+            Image(systemName: "camera")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(Self.cardPaper)
+                .frame(width: 44, height: 44)
+                .background(Self.roomAccent, in: Circle())
+                .frame(width: 48, height: 48)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func captureLabel(_ title: LocalizedStringKey, systemImage: String, primary: Bool) -> some View {
-        Label(title, systemImage: systemImage)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(primary ? Self.cardPaper : Self.roomAccent)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 46)
-            .background(primary ? Self.roomAccent : Self.cardPaper, in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Self.roomAccent.opacity(primary ? 1 : 0.16), lineWidth: 1)
-            }
-            .shadow(color: Self.roomInk.opacity(0.12), radius: 7, x: 0, y: 4)
-            .contentShape(Capsule())
+        .accessibilityLabel("拍照识词")
     }
 
     private enum MediaError: String, Identifiable {
@@ -298,7 +348,7 @@ struct DiscoverView: View {
             Task {
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
                 cameraRequestInProgress = false
-                guard roomIsVisible, isSelected else { return }
+                guard roomIsVisible else { return }
 
                 if granted {
                     captureSource = SubjectCaptureView.Source(photo: nil)
@@ -318,7 +368,7 @@ struct DiscoverView: View {
         guard !Task.isCancelled, albumItem == item else { return }
 
         albumItem = nil
-        guard roomIsVisible, isSelected else { return }
+        guard roomIsVisible else { return }
         if let data {
             captureSource = SubjectCaptureView.Source(photo: data)
         } else {

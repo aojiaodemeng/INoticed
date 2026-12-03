@@ -38,6 +38,10 @@ struct AlbumsView: View {
         }
         .background(Self.paper.ignoresSafeArea())
         .foregroundStyle(ink)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(presentedWall == nil ? .visible : .hidden, for: .navigationBar)
+        #endif
     }
 
     private var content: some View {
