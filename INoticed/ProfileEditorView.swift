@@ -101,7 +101,7 @@ struct ProfileEditorView: View {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 256
+            kCGImageSourceThumbnailMaxPixelSize: 672
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
@@ -121,25 +121,33 @@ struct ProfileAvatar: View {
     let name: String
     let data: Data
     let size: CGFloat
+    var animatesPlaceholder = false
+
+    private var photo: CGImage? {
+        guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
 
     var body: some View {
-        Group {
-            if !data.isEmpty,
-               let source = CGImageSourceCreateWithData(data as CFData, nil),
-               let avatar = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-                Image(decorative: avatar, scale: 1)
+        let photo = photo
+        return Group {
+            if let photo {
+                Image(decorative: photo, scale: 1)
                     .resizable()
                     .scaledToFill()
+            } else if animatesPlaceholder {
+                AnimatedProfileAvatar()
             } else {
-                Text(name.first.map(String.init) ?? "我")
-                    .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(red: 0.07, green: 0.51, blue: 0.55))
+                Color(red: 0.07, green: 0.51, blue: 0.55)
+                    .overlay {
+                        Text(name.first.map(String.init) ?? "我")
+                            .font(.system(size: size * 0.42, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: size * 0.33))
+        .clipShape(.rect(cornerRadius: photo == nil && animatesPlaceholder ? 0 : size * 0.33))
         .accessibilityHidden(true)
     }
 }

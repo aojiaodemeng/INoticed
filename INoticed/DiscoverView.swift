@@ -33,7 +33,6 @@ struct DiscoverView: View {
 
     var body: some View {
         room
-            .frame(maxWidth: 440)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             #if os(iOS)
             .padding(.top, topInset)
@@ -80,25 +79,46 @@ struct DiscoverView: View {
 
     private var room: some View {
         GeometryReader { geometry in
-            let size = geometry.size
-            ZStack {
-                Image("DiscoverRoomCharacter")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: size.width * 0.97, height: size.height * 0.61, alignment: .bottom)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, size.height * 0.04)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
-
-                photoWall(width: min(size.width * 0.45, size.height * 0.38))
-                    .padding(.top, size.height * 0.15)
-                    .padding(.trailing, size.width * 0.12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("照片墙")
+            let size = CGSize(width: min(440, geometry.size.width), height: geometry.size.height)
+            let photos = wallPhotos
+            #if os(iOS)
+            if !photos.isEmpty {
+                HomeStickerWall(photos: photos, onOpen: { selectedPhoto = $0 }) {
+                    character(in: size)
+                }
+            } else {
+                staticRoom(in: size, photos: photos)
             }
+            #else
+            staticRoom(in: size, photos: photos)
+            #endif
         }
+    }
+
+    private func character(in size: CGSize) -> some View {
+        Image("DiscoverRoomCharacter")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size.width * 0.97, height: size.height * 0.61, alignment: .bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, size.height * 0.04)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+
+    private func staticRoom(in size: CGSize, photos: [SavedSubject]) -> some View {
+        ZStack {
+            character(in: size)
+
+            photoWall(photos: photos, width: min(size.width * 0.45, size.height * 0.38))
+                .padding(.top, size.height * 0.15)
+                .padding(.trailing, size.width * 0.12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("照片墙")
+        }
+        .frame(width: size.width, height: size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var wallPhotos: [SavedSubject] {
@@ -109,8 +129,7 @@ struct DiscoverView: View {
         }.prefix(3))
     }
 
-    private func photoWall(width: CGFloat) -> some View {
-        let photos = wallPhotos
+    private func photoWall(photos: [SavedSubject], width: CGFloat) -> some View {
         let printWidth = max(0, (width - 12) / 2)
         return ZStack(alignment: .topLeading) {
             if photos.isEmpty {
@@ -135,7 +154,7 @@ struct DiscoverView: View {
             } else {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
                     let placement = photoPlacement(index: index, printWidth: printWidth)
-                    wallPhoto(photo, width: printWidth, taped: index == 0)
+                    photoPrint(photo, width: printWidth, taped: index == 0)
                         .rotationEffect(.degrees(placement.tilt))
                         .offset(x: placement.x, y: placement.y)
                         .transition(.opacity)
@@ -152,21 +171,6 @@ struct DiscoverView: View {
         case 1: (printWidth + 12, 12, 5)
         default: (printWidth + 6, printWidth + 47, -2)
         }
-    }
-
-    @ViewBuilder
-    private func wallPhoto(_ photo: SavedSubject, width: CGFloat, taped: Bool) -> some View {
-        #if os(iOS)
-        Button {
-            selectedPhoto = photo
-        } label: {
-            photoPrint(photo, width: width, taped: taped)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("打开词卡")
-        #else
-        photoPrint(photo, width: width, taped: taped)
-        #endif
     }
 
     private func photoPrint(_ photo: SavedSubject, width: CGFloat, taped: Bool) -> some View {
@@ -235,13 +239,7 @@ struct DiscoverView: View {
 
     @ViewBuilder
     private func destinationIcon(_ destination: HomeDestination) -> some View {
-        let icon = destination.icon
-            .resizable()
-            .scaledToFit()
-            .frame(width: 24, height: 24)
-            .foregroundStyle(Self.roomInk)
-            .frame(width: 48, height: 48)
-            .contentShape(Rectangle())
+        let icon = controlIcon(destination.icon.resizable().scaledToFit())
 
         #if os(iOS) || os(visionOS)
         if #available(iOS 18.0, visionOS 2.0, *), !reduceMotion {
@@ -254,6 +252,14 @@ struct DiscoverView: View {
         #else
         icon
         #endif
+    }
+
+    private func controlIcon(_ icon: some View) -> some View {
+        icon
+            .frame(width: 24, height: 24)
+            .foregroundStyle(Self.roomInk)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -279,11 +285,7 @@ struct DiscoverView: View {
     #if os(iOS)
     private var albumButton: some View {
         PhotosPicker(selection: $albumItem, matching: .images) {
-            Image(systemName: "photo.badge.plus")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(Self.roomAccent)
-                .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
+            controlIcon(Image(systemName: "photo.badge.plus").font(.system(size: 24)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("从相册选图")
@@ -291,13 +293,7 @@ struct DiscoverView: View {
 
     private var cameraButton: some View {
         Button(action: openCamera) {
-            Image(systemName: "camera")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(Self.cardPaper)
-                .frame(width: 44, height: 44)
-                .background(Self.roomAccent, in: Circle())
-                .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
+            controlIcon(Image(systemName: "camera").font(.system(size: 24)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("拍照识词")

@@ -54,8 +54,7 @@ struct ProfileView: View {
 
     private var identity: some View {
         VStack(spacing: 8) {
-            ProfileAvatar(name: nickname, data: avatarData, size: 67)
-                .rotationEffect(.degrees(-5))
+            ProfileAvatar(name: nickname, data: avatarData, size: 160, animatesPlaceholder: true)
                 .overlay(alignment: .topTrailing) {
                     NavigationLink {
                         editor
@@ -71,26 +70,17 @@ struct ProfileView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("编辑头像和昵称")
-                    .offset(x: 12, y: -10)
                 }
-                .padding(.bottom, 5)
 
             Text(nickname.isEmpty ? "访客" : nickname)
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-
-            Text("本机资料")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(citrusInk)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(citrus, in: Capsule())
+                .padding(.horizontal, 22)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 22)
-        .padding(.top, 49)
-        .padding(.bottom, 41)
+        .padding(.top, 36)
+        .padding(.bottom, 28)
         .overlay(alignment: .top) {
             if confirmationID != nil {
                 Label("资料已更新", systemImage: "checkmark.circle.fill")
@@ -99,7 +89,7 @@ struct ProfileView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(surface, in: Capsule())
-                    .padding(.top, 12)
+                    .padding(.top, 8)
                     .allowsHitTesting(false)
             }
         }

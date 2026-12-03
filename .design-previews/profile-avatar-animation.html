@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>个人页头像预览 · I Noticed</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f5f0eb;
+      --paper: #f6eee8;
+      --surface: #fffdf9;
+      --ink: #332821;
+      --muted: #706359;
+      --line: #dfd4ca;
+      --accent: #893f2d;
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); }
+    main { width: min(1056px, 100% - 48px); margin: auto; padding: 36px 0 40px; }
+    h1, h2, p { margin: 0; }
+    header { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+    h1 { font-size: clamp(27px, 4vw, 36px); letter-spacing: -.035em; }
+    h2 { font-size: 19px; font-weight: 680; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(270px, .85fr) minmax(0, 1.45fr);
+      gap: 28px;
+      align-items: start;
+      padding-top: 22px;
+    }
+    .stage {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--surface);
+    }
+    .portrait {
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 5px;
+      min-height: 300px;
+      padding: 26px;
+      background: var(--paper);
+    }
+    #avatar { display: block; width: 160px; height: 160px; }
+    .nickname { font-size: 23px; font-weight: 720; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .action {
+      min-height: 44px;
+      padding: 7px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: transparent;
+      font-size: 14px;
+      font-weight: 620;
+    }
+    .play { color: white; background: var(--accent); border-color: var(--accent); }
+    .hint { padding: 0 14px 14px; color: var(--muted); font-size: 13px; }
+    .choices { display: grid; gap: 17px; min-width: 0; }
+    .choice-panel {
+      min-width: 0;
+      padding: 15px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface);
+    }
+    .choice-panel h2 { margin-bottom: 10px; }
+    .options {
+      display: grid;
+      gap: 7px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .options.shapes { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .tile {
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 3px;
+      min-width: 0;
+      padding: 7px 4px;
+      text-align: center;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: #f8f4ef;
+      font-size: 13px;
+      font-weight: 640;
+    }
+    .tile:hover { background: #f1e8e0; }
+    .tile[aria-pressed="true"] { border-color: var(--accent); background: #f5e9df; }
+    .tile canvas { display: block; width: 60px; max-width: 100%; height: auto; }
+    .tile code { color: var(--muted); font-size: 11px; font-weight: 450; }
+    .swatch {
+      width: min(100% - 12px, 92px);
+      height: 25px;
+      margin-bottom: 2px;
+      border: 1px solid #33282116;
+      border-radius: 8px;
+    }
+    @media (max-width: 760px) {
+      main { width: min(540px, 100% - 32px); padding-top: 22px; }
+      .layout { grid-template-columns: 1fr; gap: 18px; padding-top: 16px; }
+      .portrait { min-height: 230px; padding: 18px; }
+    }
+    @media (max-width: 400px) {
+      .options.shapes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .choice-panel { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>个人页头像预览</h1></header>
+    <div class="layout">
+      <section class="stage" aria-label="组合预览">
+        <div class="portrait">
+          <canvas id="avatar" width="480" height="480" role="img" aria-label="带一对黑眼睛的动画头像"></canvas>
+          <p class="nickname">小陶</p>
+        </div>
+        <div class="actions">
+          <button class="action play" id="play" type="button">播放循环</button>
+          <button class="action" id="blink" type="button">眨一次眼</button>
+        </div>
+        <p class="hint">点击色块、轮廓或眼睛，可以暂停并查看对应样式。</p>
+      </section>
+      <div class="choices">
+        <section class="choice-panel" aria-labelledby="color-heading">
+          <h2 id="color-heading">纯色</h2>
+          <div class="options" id="colors"></div>
+        </section>
+        <section class="choice-panel" aria-labelledby="shape-heading">
+          <h2 id="shape-heading">不规则轮廓</h2>
+          <div class="options shapes" id="shapes"></div>
+        </section>
+        <section class="choice-panel" aria-labelledby="eye-heading">
+          <h2 id="eye-heading">睁眼与眨眼</h2>
+          <div class="options" id="eyes"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script>
+    const palette = [
+      { name: "杏桃", hex: "#E9A16C" },
+      { name: "蜂蜜", hex: "#EBC66F" },
+      { name: "豆绿", hex: "#A7C690" },
+      { name: "雾蓝", hex: "#9FBDD4" },
+      { name: "芋紫", hex: "#C5A9D4" },
+      { name: "珊瑚粉", hex: "#E8A6A0" }
+    ];
+    // Equal point counts and the same clockwise order keep the outline continuous during morphs.
+    const shapes = [
+      { name: "圆卵石", points: [48, 7, 76, 13, 91, 41, 85, 72, 64, 92, 35, 91, 12, 73, 8, 40, 24, 15] },
+      { name: "软三角", points: [48, 8, 69, 17, 83, 39, 91, 69, 63, 89, 33, 90, 9, 77, 16, 48, 31, 24] },
+      { name: "斜方团", points: [56, 8, 79, 22, 92, 45, 84, 72, 57, 91, 29, 86, 10, 67, 9, 42, 26, 22] },
+      { name: "小云朵", points: [45, 10, 65, 22, 87, 29, 93, 60, 74, 86, 41, 92, 13, 75, 9, 44, 23, 28] },
+      { name: "软豆形", points: [36, 10, 65, 15, 72, 35, 89, 62, 74, 87, 42, 91, 16, 72, 9, 42, 17, 24] }
+    ];
+    const eyeStates = [
+      { name: "睁眼", opening: 1 },
+      { name: "眨到一半", opening: .48 },
+      { name: "闭眼", opening: 0 }
+    ];
+
+    const avatar = document.querySelector("#avatar");
+    const play = document.querySelector("#play");
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const selections = { colors: 0, shapes: 0, eyes: 0 };
+    const buttons = { colors: [], shapes: [], eyes: [] };
+    const frames = new Map();
+    const values = { fill: rgb(palette[0].hex), points: shapes[0].points, opening: [1] };
+    const cycles = [
+      { key: "fill", group: "colors", stops: palette.map(color => rgb(color.hex)), duration: 1450 },
+      { key: "points", group: "shapes", stops: shapes.map(shape => shape.points), duration: 1800 }
+    ];
+    let playing = false;
+    let playback;
+    let frameID = 0;
+    let blinkTimer;
+    let reopenTimer;
+
+    function rgb(hex) {
+      return [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
+    }
+
+    function draw(canvas, fill, points, opening) {
+      const context = canvas.getContext("2d");
+      context.setTransform(canvas.width / 100, 0, 0, canvas.height / 100, 0, 0);
+      context.clearRect(0, 0, 100, 100);
+      const point = index => {
+        const offset = ((index + points.length / 2) % (points.length / 2)) * 2;
+        return [points[offset], points[offset + 1]];
+      };
+      context.beginPath();
+      context.moveTo(...point(0));
+      for (let i = 0; i < points.length / 2; i++) {
+        const [ax, ay] = point(i - 1);
+        const [bx, by] = point(i);
+        const [cx, cy] = point(i + 1);
+        const [dx, dy] = point(i + 2);
+        context.bezierCurveTo(
+          bx + (cx - ax) / 6, by + (cy - ay) / 6,
+          cx - (dx - bx) / 6, cy - (dy - by) / 6, cx, cy
+        );
+      }
+      context.closePath();
+      context.fillStyle = `rgb(${fill.map(value => Math.round(value)).join(" ")})`;
+      context.fill();
+
+      context.fillStyle = context.strokeStyle = "#1D1715";
+      for (const x of [41, 58]) {
+        if (opening <= .12) {
+          context.beginPath();
+          context.lineWidth = 2.15;
+          context.lineCap = "round";
+          context.moveTo(x - 3.3, 49.5);
+          context.quadraticCurveTo(x, 53.5, x + 3.3, 49.5);
+          context.stroke();
+        } else {
+          context.beginPath();
+          context.ellipse(x, 50, 3.15, Math.max(1.05, 4.1 * opening), 0, 0, 2 * Math.PI);
+          context.fill();
+        }
+      }
+    }
+
+    function paint() {
+      draw(avatar, values.fill, values.points, values.opening[0]);
+    }
+
+    function advanceLoop({ key, group, stops, duration }, time) {
+      const { index, initial } = playback[key];
+      const position = Math.max(0, (time - playback.start) / duration);
+      const segment = Math.floor(position);
+      const fraction = position - segment;
+      const stop = step => step <= 0 ? initial : stops[(index + step) % stops.length];
+      const previous = stop(segment - 1);
+      const from = stop(segment);
+      const to = stop(segment + 1);
+      const next = stop(segment + 2);
+      const square = fraction * fraction;
+      const cube = square * fraction;
+
+      // Shared tangents keep the loop moving smoothly through each named sample.
+      values[key] = from.map((b, i) => {
+        const a = previous[i];
+        const c = to[i];
+        const d = next[i];
+        return b + .5 * ((c - a) * fraction + (2 * a - 5 * b + 4 * c - d) * square
+          + (3 * b - a - 3 * c + d) * cube);
+      });
+      highlight(group, (index + Math.round(position)) % stops.length);
+    }
+
+    function step(time) {
+      frameID = 0;
+      for (const [key, animation] of frames) {
+        const progress = Math.min(1, Math.max(0, (time - animation.start) / animation.duration));
+        const eased = progress * progress * (3 - 2 * progress);
+        values[key] = animation.from.map((value, index) => value + (animation.to[index] - value) * eased);
+        if (progress === 1) frames.delete(key);
+      }
+      if (playing) cycles.forEach(cycle => advanceLoop(cycle, time));
+      paint();
+      if (playing || frames.size) frameID = requestAnimationFrame(step);
+    }
+
+    function move(key, target, duration) {
+      if (reduceMotion.matches || duration === 0) {
+        frames.delete(key);
+        values[key] = target;
+        paint();
+        return;
+      }
+      frames.set(key, { from: values[key], to: target, start: performance.now(), duration });
+      if (!frameID) frameID = requestAnimationFrame(step);
+    }
+
+    function highlight(group, index) {
+      if (selections[group] === index) return;
+      selections[group] = index;
+      buttons[group].forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    }
+
+    function select(group, index, duration) {
+      highlight(group, index);
+      if (group === "colors") move("fill", rgb(palette[index].hex), duration);
+      if (group === "shapes") move("points", shapes[index].points, duration);
+      if (group === "eyes") {
+        clearTimeout(reopenTimer);
+        move("opening", [eyeStates[index].opening], duration);
+      }
+    }
+
+    function blink() {
+      select("eyes", 0, 0);
+      move("opening", [0], 75);
+      reopenTimer = setTimeout(() => move("opening", [1], 125), 100);
+    }
+
+    function setPlaying(next) {
+      playing = next;
+      clearInterval(blinkTimer);
+      play.textContent = playing ? "暂停循环" : "播放循环";
+      play.setAttribute("aria-pressed", String(playing));
+      if (!playing) return;
+      select("eyes", 0, 0);
+      playback = { start: performance.now() };
+      for (const { key, group } of cycles) {
+        frames.delete(key);
+        playback[key] = { index: selections[group], initial: values[key] };
+      }
+      blinkTimer = setInterval(blink, 5100);
+      if (!frameID) frameID = requestAnimationFrame(step);
+    }
+
+    function tile(group, index, label) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tile";
+      button.setAttribute("aria-pressed", String(index === 0));
+      button.addEventListener("click", () => {
+        setPlaying(false);
+        select(group, index, group === "eyes" ? 0 : 250);
+      });
+      buttons[group].push(button);
+      document.getElementById(group).append(button);
+      const title = document.createElement("span");
+      title.textContent = label;
+      return { button, title };
+    }
+
+    function thumbnail(fill, points, opening) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 180;
+      canvas.setAttribute("aria-hidden", "true");
+      draw(canvas, fill, points, opening);
+      return canvas;
+    }
+
+    palette.forEach(({ name, hex }, i) => {
+      const { button, title } = tile("colors", i, name);
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.backgroundColor = hex;
+      const code = document.createElement("code");
+      code.textContent = hex;
+      button.append(swatch, title, code);
+    });
+    shapes.forEach(({ name, points }, i) => {
+      const { button, title } = tile("shapes", i, name);
+      button.append(thumbnail(rgb(palette[0].hex), points, 1), title);
+    });
+    eyeStates.forEach(({ name, opening }, i) => {
+      const { button, title } = tile("eyes", i, name);
+      button.append(thumbnail(rgb(palette[0].hex), shapes[0].points, opening), title);
+    });
+
+    play.addEventListener("click", () => setPlaying(!playing));
+    document.getElementById("blink").addEventListener("click", blink);
+    reduceMotion.addEventListener("change", event => { if (event.matches) setPlaying(false); });
+    paint();
+    setPlaying(!reduceMotion.matches);
+  </script>
+</body>
+</html>

@@ -1,21 +1,13 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct StickerPeelDemoView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isTouching = false
     @State private var sample = PeelSample.round
-    @State private var touch: PeelTouch?
+    @State private var touch: StickerPeelDrag?
     @State private var curl: CGFloat = 0
     @State private var angle: CGFloat = -.pi * 0.72
     @State private var offset: CGSize = .zero
-    @State private var dragOffset: CGSize = .zero
-
-    private struct PeelTouch {
-        let outward: CGVector
-        var detachTranslation: CGSize?
-    }
 
     var body: some View {
         ScrollView {
@@ -65,7 +57,7 @@ struct StickerPeelDemoView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let side = min(size.width, size.height) * 0.65
-            let lift = touch?.detachTranslation != nil
+            let lift = touch?.isDetached == true
 
             ZStack {
                 RoundedRectangle(cornerRadius: 22)
@@ -89,7 +81,7 @@ struct StickerPeelDemoView: View {
                             curl = curl > 0 ? 0 : 0.36
                         }
                     }
-                    .position(center(in: size, side: side, translation: dragOffset))
+                    .position(center(in: size, side: side, translation: touch?.offset ?? .zero))
             }
             .coordinateSpace(name: "stickerPaper")
             .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -112,51 +104,29 @@ struct StickerPeelDemoView: View {
         DragGesture(minimumDistance: 3, coordinateSpace: .named("stickerPaper"))
             .updating($isTouching) { _, state, _ in state = true }
             .onChanged { value in
-                let translation = value.translation
-                if touch == nil {
-                    let distance = hypot(translation.width, translation.height)
-                    guard distance > 0 else { return }
-                    let outward = CGVector(dx: -translation.width / distance, dy: -translation.height / distance)
-                    angle = atan2(outward.dy, -outward.dx)
-                    touch = PeelTouch(outward: outward)
-                }
-                if let touch {
-                    advancePeel(touch, translation: translation, side: side)
-                }
+                advancePeel(translation: value.translation, side: side)
             }
             .onEnded { value in
-                if let touch {
-                    advancePeel(touch, translation: value.translation, side: side)
-                    if self.touch?.detachTranslation != nil {
-                        let destination = self.center(in: size, side: side, translation: dragOffset)
-                        offset = CGSize(width: destination.x - size.width / 2, height: destination.y - size.height / 2)
-                    }
+                advancePeel(translation: value.translation, side: side)
+                if let touch, touch.isDetached {
+                    let destination = center(in: size, side: side, translation: touch.offset)
+                    offset = CGSize(width: destination.x - size.width / 2, height: destination.y - size.height / 2)
                 }
                 finishDrag()
             }
     }
 
-    private func advancePeel(_ touch: PeelTouch, translation: CGSize, side: CGFloat) {
-        let detach: CGSize
-        if let previousDetach = touch.detachTranslation {
-            detach = previousDetach
-        } else {
-            let bounds = sample.bounds(in: CGRect(x: 0, y: 0, width: side, height: side))
-            let peelDistance = hypot(bounds.width * touch.outward.dx, bounds.height * touch.outward.dy) * 0.55
-            let inward = -(translation.width * touch.outward.dx + translation.height * touch.outward.dy)
-            let progress = min(1, max(0, inward / peelDistance))
-            curl = 0.18 + 0.34 * progress
-            guard inward >= peelDistance else { return }
-            let fraction = peelDistance / inward
-            detach = CGSize(width: translation.width * fraction, height: translation.height * fraction)
-            self.touch?.detachTranslation = detach
-        }
-        dragOffset = CGSize(width: translation.width - detach.width, height: translation.height - detach.height)
+    private func advancePeel(translation: CGSize, side: CGFloat) {
+        guard var drag = touch ?? StickerPeelDrag(translation: translation) else { return }
+        let bounds = sample.bounds(in: CGRect(x: 0, y: 0, width: side, height: side))
+        drag.update(translation: translation, stickerSize: bounds.size)
+        touch = drag
+        angle = drag.angle
+        curl = drag.curl
     }
 
     private func finishDrag() {
         touch = nil
-        dragOffset = .zero
         withAnimation(motion) { curl = 0 }
     }
 
@@ -164,7 +134,6 @@ struct StickerPeelDemoView: View {
         touch = nil
         curl = 0
         offset = .zero
-        dragOffset = .zero
     }
 
     private func reset() {
@@ -216,21 +185,14 @@ private struct PeelOutline: Shape {
     }
 }
 
-private struct PeelFrame: View, Animatable {
+private struct PeelFrame: View {
     let sample: PeelSample
     var curl: CGFloat
     let angle: CGFloat
 
-    var animatableData: CGFloat {
-        get { curl }
-        set { curl = newValue }
-    }
-
     var body: some View {
-        if let image = PeelArtwork.samples[sample]?.frame(curl: curl, angle: angle) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .scaledToFit()
+        if let artwork = PeelSampleArtwork.samples[sample] {
+            StickerPeelImage(artwork: artwork, curl: curl, angle: angle)
         } else {
             PeelOutline(sample: sample)
                 .fill(sample.paper, style: FillStyle(eoFill: true))
@@ -238,45 +200,14 @@ private struct PeelFrame: View, Animatable {
     }
 }
 
-private struct PeelArtwork {
+private enum PeelSampleArtwork {
     private static let canvas = CGRect(x: 0, y: 0, width: 320, height: 320)
-    private static let context = CIContext(options: [.cacheIntermediates: false])
-    private static let transparent = CIImage(color: .clear).cropped(to: canvas)
-    static let samples = Dictionary(uniqueKeysWithValues: PeelSample.allCases.compactMap { sample in
-        PeelArtwork(sample).map { (sample, $0) }
+    static let samples = Dictionary(uniqueKeysWithValues: PeelSample.allCases.compactMap { sample
+        -> (PeelSample, StickerPeelArtwork)? in
+        let renderer = ImageRenderer(content: front(sample))
+        guard let image = renderer.cgImage else { return nil }
+        return (sample, StickerPeelArtwork(image: image, bounds: sample.bounds(in: canvas)))
     })
-
-    private let original: CGImage
-    private let image: CIImage
-    private let back: CIImage
-    private let bounds: CGRect
-
-    private init?(_ sample: PeelSample) {
-        let renderer = ImageRenderer(content: Self.front(sample))
-        guard let original = renderer.cgImage else { return nil }
-        self.original = original
-        image = CIImage(cgImage: original)
-        bounds = sample.bounds(in: Self.canvas)
-        back = CIImage(color: CIColor(red: 0.80, green: 0.77, blue: 0.72))
-            .cropped(to: Self.canvas)
-            .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: image])
-    }
-
-    func frame(curl: CGFloat, angle: CGFloat) -> CGImage {
-        guard curl > 0 else { return original }
-        let filter = CIFilter.pageCurlWithShadowTransition()
-        filter.inputImage = image
-        filter.targetImage = Self.transparent
-        filter.backsideImage = back
-        filter.extent = bounds
-        filter.angle = Float(angle)
-        filter.time = Float(curl)
-        filter.radius = 25
-        // The filter casts a rectangular shadow. The view shadows the rendered alpha instead.
-        filter.shadowAmount = 0
-        guard let output = filter.outputImage else { return original }
-        return Self.context.createCGImage(output, from: Self.canvas) ?? original
-    }
 
     static func front(_ sample: PeelSample) -> some View {
         let outline = PeelOutline(sample: sample)

@@ -14,8 +14,8 @@ struct AlbumsView: View {
 
     @EnvironmentObject private var library: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var wallTransition
-    @State private var presentedWall: WallRoute?
+    @Namespace private var photoTransition
+    @State private var presentedPhotos: PhotoRoute?
 
     static let paper = Color(red: 244.0 / 255, green: 244.0 / 255, blue: 243.0 / 255)
     private let card = Color(red: 231.0 / 255, green: 231.0 / 255, blue: 228.0 / 255)
@@ -27,11 +27,11 @@ struct AlbumsView: View {
             ScrollView {
                 content
             }
-            .allowsHitTesting(presentedWall == nil)
-            .accessibilityHidden(presentedWall != nil)
+            .allowsHitTesting(presentedPhotos == nil)
+            .accessibilityHidden(presentedPhotos != nil)
 
-            if let presentedWall {
-                inPlaceWall(presentedWall)
+            if let presentedPhotos {
+                inPlacePhotoPage(presentedPhotos)
                     .transition(.opacity)
                     .zIndex(1)
             }
@@ -40,13 +40,13 @@ struct AlbumsView: View {
         .foregroundStyle(ink)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(presentedWall == nil ? .visible : .hidden, for: .navigationBar)
+        .toolbar(presentedPhotos == nil ? .visible : .hidden, for: .navigationBar)
         #endif
     }
 
     private var content: some View {
-        let allPhotos = library.subjects.sorted { $0.capturedAt > $1.capturedAt }
-        let categorized = allPhotos.filter { $0.category != nil }
+        let hasPhotos = !library.subjects.isEmpty
+        let categorized = library.subjects.filter { $0.category != nil }
         let populatedAlbums = Dictionary(grouping: categorized) { $0.category ?? "" }
             .map { Album(title: $0.key, photos: $0.value) }
             .sorted {
@@ -62,8 +62,8 @@ struct AlbumsView: View {
 
                     Spacer(minLength: 0)
 
-                    if !allPhotos.isEmpty {
-                        wallLink(WallRoute(source: .all, title: "全部", photos: allPhotos)) {
+                    if hasPhotos {
+                        photoLink(.all) {
                             Text("查看全部")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(DiscoverView.accent)
@@ -81,12 +81,12 @@ struct AlbumsView: View {
             }
 
             if populatedAlbums.isEmpty {
-                Text(allPhotos.isEmpty ? "拍下的图片会按场景整理到这里。" : "已存入图片，可在「全部」查看。")
+                Text(hasPhotos ? "已存入图片，可在「全部」查看。" : "拍下的图片会按场景整理到这里。")
                     .font(.subheadline)
                     .foregroundStyle(mutedInk)
             } else {
                 ForEach(populatedAlbums) { album in
-                    wallLink(WallRoute(source: .album(album.id), title: album.title, photos: album.orderedPhotos)) {
+                    photoLink(.album(album.title)) {
                         albumCard(album)
                     }
                 }
@@ -99,69 +99,72 @@ struct AlbumsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private struct WallRoute {
-        enum Source: Hashable {
-            case all
-            case album(String)
+    private enum PhotoRoute: Hashable {
+        case all
+        case album(String)
+
+        var category: String? {
+            switch self {
+            case .all: nil
+            case .album(let category): category
+            }
         }
 
-        let source: Source
-        let title: String
-        let photos: [SavedSubject]
+        var title: String { category ?? "全部" }
     }
 
     @ViewBuilder
-    private func wallLink<Label: View>(
-        _ route: WallRoute,
+    private func photoLink<Label: View>(
+        _ route: PhotoRoute,
         @ViewBuilder label: () -> Label
     ) -> some View {
         #if os(iOS)
         if #available(iOS 18.0, *), !reduceMotion {
             NavigationLink {
-                wallPage(route)
+                PhotoGridView(category: route.category)
                     .navigationTitle(route.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.visible, for: .navigationBar)
-                    .navigationTransition(.zoom(sourceID: route.source, in: wallTransition))
+                    .navigationTransition(.zoom(sourceID: route, in: photoTransition))
             } label: {
                 label()
-                    .matchedTransitionSource(id: route.source, in: wallTransition)
+                    .matchedTransitionSource(id: route, in: photoTransition)
             }
             .buttonStyle(.plain)
         } else {
-            inPlaceWallButton(route, label: label)
+            inPlacePhotoButton(route, label: label)
         }
         #else
-        inPlaceWallButton(route, label: label)
+        inPlacePhotoButton(route, label: label)
         #endif
     }
 
-    private func inPlaceWallButton<Label: View>(
-        _ route: WallRoute,
+    private func inPlacePhotoButton<Label: View>(
+        _ route: PhotoRoute,
         @ViewBuilder label: () -> Label
     ) -> some View {
         Button {
-            showWall(route)
+            showPhotos(route)
         } label: {
             if reduceMotion {
                 label()
-            } else if presentedWall?.source == route.source {
+            } else if presentedPhotos == route {
                 // 展开时保留原入口的布局，返回时缩回同一位置。
                 label().hidden()
             } else {
                 label()
-                    .matchedGeometryEffect(id: route.source, in: wallTransition)
+                    .matchedGeometryEffect(id: route, in: photoTransition)
             }
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private func inPlaceWall(_ route: WallRoute) -> some View {
-        let wall = VStack(spacing: 0) {
+    private func inPlacePhotoPage(_ route: PhotoRoute) -> some View {
+        let page = VStack(spacing: 0) {
             HStack {
                 Button {
-                    showWall(nil)
+                    showPhotos(nil)
                 } label: {
                     Image(systemName: "chevron.backward")
                         .font(.body.weight(.semibold))
@@ -183,35 +186,21 @@ struct AlbumsView: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            wallPage(route)
+            PhotoGridView(category: route.category)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.paper.ignoresSafeArea())
 
         if reduceMotion {
-            wall
+            page
         } else {
-            wall.matchedGeometryEffect(id: route.source, in: wallTransition)
+            page.matchedGeometryEffect(id: route, in: photoTransition)
         }
     }
 
-    @ViewBuilder
-    private func wallPage(_ route: WallRoute) -> some View {
-        switch route.source {
-        case .all:
-            #if os(iOS)
-            AllPhotosView()
-            #else
-            PhotoWallView(photos: route.photos)
-            #endif
-        case .album:
-            PhotoWallView(photos: route.photos)
-        }
-    }
-
-    private func showWall(_ route: WallRoute?) {
+    private func showPhotos(_ route: PhotoRoute?) {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.94)) {
-            presentedWall = route
+            presentedPhotos = route
         }
     }
 
