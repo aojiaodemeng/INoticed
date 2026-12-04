@@ -3,6 +3,8 @@ import SpriteKit
 import SwiftUI
 
 struct AlbumStickerPileView: View {
+    let statusBarInset: CGFloat
+
     @EnvironmentObject private var library: SubjectAlbumStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -42,7 +44,8 @@ struct AlbumStickerPileView: View {
                     }
                 }
         }
-        .ignoresSafeArea(.container, edges: .bottom)
+        .padding(.top, statusBarInset)
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
         .background {
             LinearGradient(colors: [Color(red: 0.97, green: 0.96, blue: 0.94),
                                     Color(red: 0.96, green: 0.94, blue: 0.91)],
@@ -54,6 +57,15 @@ struct AlbumStickerPileView: View {
                 ContentUnavailableView("暂无图片", systemImage: "photo.on.rectangle")
             }
         }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            if #available(iOS 26.0, *) {
+                ToolbarItem(placement: .principal) { title }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .principal) { title }
+            }
+        }
         .task(id: stickers) {
             await loadStickers(stickers)
         }
@@ -63,6 +75,14 @@ struct AlbumStickerPileView: View {
         .sheet(item: $selectedPhoto) { photo in
             SubjectDetailView(id: photo.id)
         }
+    }
+
+    private var title: some View {
+        Text(HomeDestination.stickerBucket.title)
+            .font(.headline)
+            .foregroundStyle(Color(red: 0.20, green: 0.17, blue: 0.14))
+            .accessibilityAddTraits(.isHeader)
+            .allowsHitTesting(false)
     }
 
     private func loadStickers(_ entries: [CombinedSubjectSticker]) async {

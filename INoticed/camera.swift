@@ -158,13 +158,13 @@ struct ContentView: View {
                 .navigationDestination(for: HomeDestination.self) { destination in
                     #if os(iOS) || os(visionOS)
                     if #available(iOS 18.0, visionOS 2.0, *), !reduceMotion {
-                        page(for: destination)
+                        page(for: destination, statusBarInset: homeTopInset)
                             .navigationTransition(.zoom(sourceID: destination, in: homeTransition))
                     } else {
-                        page(for: destination)
+                        page(for: destination, statusBarInset: homeTopInset)
                     }
                     #else
-                    page(for: destination)
+                    page(for: destination, statusBarInset: homeTopInset)
                     #endif
                 }
         }
@@ -183,7 +183,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func page(for destination: HomeDestination) -> some View {
+    private func page(for destination: HomeDestination, statusBarInset: CGFloat) -> some View {
         switch destination {
         case .companion:
             AvatarRotationDemoView()
@@ -194,7 +194,7 @@ struct ContentView: View {
                 #endif
         case .stickerBucket:
             #if os(iOS)
-            AlbumStickerPileView()
+            AlbumStickerPileView(statusBarInset: statusBarInset)
                 .navigationTitle(destination.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)

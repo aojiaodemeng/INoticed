@@ -121,6 +121,7 @@ final class StickerPileSKView: SKView {
 
     private func updateMotion() {
         guard detectsShakes, window != nil else {
+            (scene as? AlbumStickerPileScene)?.cancelShakeFeedback()
             if motion.isAccelerometerActive || motion.isDeviceMotionActive {
                 (scene as? AlbumStickerPileScene)?.invalidateGravitySample()
             }

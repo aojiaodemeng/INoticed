@@ -95,7 +95,7 @@ struct DiscoverView: View {
     }
 
     private func character(in size: CGSize) -> some View {
-        Image("DiscoverRoomCharacter")
+        Image("DiscoverRoomGirl")
             .resizable()
             .scaledToFit()
             .frame(width: size.width * 0.97, height: size.height * 0.61, alignment: .bottom)

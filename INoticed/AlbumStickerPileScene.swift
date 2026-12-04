@@ -120,7 +120,7 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
     private var landedStickers: Set<ObjectIdentifier> = []
     private var hasLandingThisFrame = false
     private var shakeFeedbackDeadline: TimeInterval = 0
-    private var hasPlayedShakeFeedback = false
+    private var shakeImpacts = ShakeImpactFeedback()
     private var pendingShake: DeviceShake?
     private var shakeOrigins: [ObjectIdentifier: CGPoint] = [:]
     private var resistedLastShake: Set<ObjectIdentifier> = []
@@ -188,8 +188,7 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
         enclosure = nil
         landedStickers.removeAll()
         hasLandingThisFrame = false
-        shakeFeedbackDeadline = 0
-        hasPlayedShakeFeedback = false
+        cancelShakeFeedback()
         pendingShake = nil
         resetShakeTracking()
         liftedStickers.removeAll()
@@ -236,6 +235,11 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
     func invalidateGravitySample() {
         hasGravitySample = false
         gravityWaitDeadline = elapsed + 0.28
+    }
+
+    func cancelShakeFeedback() {
+        shakeFeedbackDeadline = 0
+        shakeImpacts = ShakeImpactFeedback()
     }
 
     func setGravityProjection(_ projection: CGVector) {
@@ -312,9 +316,8 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
         guard movedSticker else { return }
 
         if trackNewShake { shakeCheckTime = elapsed + 0.17 }
-        if elapsed >= shakeFeedbackDeadline { hasPlayedShakeFeedback = false }
+        if elapsed >= shakeFeedbackDeadline { landingFeedback.prepare() }
         shakeFeedbackDeadline = elapsed + 1.4
-        if !hasPlayedShakeFeedback { landingFeedback.prepare() }
     }
 
     private func reboundVelocity(_ velocity: CGVector, frame: CGRect, in bucket: CGRect) -> CGVector {
@@ -410,19 +413,41 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
     private func setCollisionLayer(of body: SKPhysicsBody, lifted: Bool) {
         body.categoryBitMask = lifted ? PhysicsCategory.liftedSticker : PhysicsCategory.sticker
         body.collisionBitMask = lifted ? PhysicsCategory.enclosure : PhysicsCategory.pile
-        body.contactTestBitMask = lifted ? PhysicsCategory.sticker : PhysicsCategory.pile
+        body.contactTestBitMask = PhysicsCategory.pile
     }
 
     func didBegin(_ contact: SKPhysicsContact) {
+        guard !usesStillPile, contact.contactPoint.y <= size.height,
+              let first = contact.bodyA.node, let second = contact.bodyB.node else { return }
+        let isShaking = elapsed < shakeFeedbackDeadline
+        let firstCategory = contact.bodyA.categoryBitMask
+        let secondCategory = contact.bodyB.categoryBitMask
+        let firstIsSticker = firstCategory == PhysicsCategory.sticker
+        let secondIsSticker = secondCategory == PhysicsCategory.sticker
+        if isShaking {
+            let hitBucket = (firstCategory == PhysicsCategory.enclosure
+                             && (secondIsSticker || secondCategory == PhysicsCategory.liftedSticker))
+                         || (secondCategory == PhysicsCategory.enclosure
+                             && (firstIsSticker || firstCategory == PhysicsCategory.liftedSticker))
+            if hitBucket || (firstIsSticker && secondIsSticker) {
+                let firstInverseMass = contact.bodyA.isDynamic ? 1 / contact.bodyA.mass : 0
+                let secondInverseMass = contact.bodyB.isDynamic ? 1 / contact.bodyB.mass : 0
+                let normal = contact.contactNormal
+                let firstVelocity = contact.bodyA.velocity
+                let secondVelocity = contact.bodyB.velocity
+                let normalSpeed = abs((firstVelocity.dx - secondVelocity.dx) * normal.dx
+                                      + (firstVelocity.dy - secondVelocity.dy) * normal.dy)
+                let sizeScale = 120 / max(60, stickerSide)
+                let speedChange = contact.collisionImpulse * (firstInverseMass + secondInverseMass) * sizeScale
+                shakeImpacts.record(speedChange: speedChange, normalSpeed: normalSpeed * sizeScale, at: elapsed)
+            }
+        }
+
         let down = dropDirection
         let normal = contact.contactNormal
-        guard !usesStillPile, contact.contactPoint.y <= size.height,
-              let first = contact.bodyA.node, let second = contact.bodyB.node,
-              abs(normal.dx * down.dx + normal.dy * down.dy) > abs(normal.dx * down.dy - normal.dy * down.dx) * 0.5
-        else { return }
+        guard abs(normal.dx * down.dx + normal.dy * down.dy)
+                > abs(normal.dx * down.dy - normal.dy * down.dx) * 0.5 else { return }
 
-        let firstIsSticker = contact.bodyA.categoryBitMask == PhysicsCategory.sticker
-        let secondIsSticker = contact.bodyB.categoryBitMask == PhysicsCategory.sticker
         let landingSticker: SKNode
         if firstIsSticker && secondIsSticker {
             let difference = (first.position.x - second.position.x) * down.dx
@@ -430,21 +455,15 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
             guard abs(difference) > 1 else { return }
             landingSticker = difference < 0 ? first : second
         } else {
-            let otherCategory = firstIsSticker ? contact.bodyB.categoryBitMask : contact.bodyA.categoryBitMask
+            let otherCategory = firstIsSticker ? secondCategory : firstCategory
             guard (firstIsSticker || secondIsSticker), otherCategory == PhysicsCategory.enclosure,
                   isLowerBoundary(contact.contactPoint, along: down) else { return }
             landingSticker = firstIsSticker ? first : second
         }
 
-        let isFirstLanding = landedStickers.insert(ObjectIdentifier(landingSticker)).inserted
-        if elapsed < shakeFeedbackDeadline {
-            guard !hasPlayedShakeFeedback, let body = landingSticker.physicsBody,
-                  contact.collisionImpulse >= body.mass * 0.14 else { return }
-            hasPlayedShakeFeedback = true
-        } else {
-            guard isFirstLanding else { return }
+        if landedStickers.insert(ObjectIdentifier(landingSticker)).inserted && !isShaking {
+            hasLandingThisFrame = true
         }
-        hasLandingThisFrame = true
     }
 
     private func isLowerBoundary(_ point: CGPoint, along down: CGVector) -> Bool {
@@ -458,9 +477,13 @@ final class AlbumStickerPileScene: SKScene, SKPhysicsContactDelegate {
 
     override func didSimulatePhysics() {
         if !usesStillPile { containEscapedStickers() }
-        guard hasLandingThisFrame else { return }
+        if let intensity = shakeImpacts.takeReadyIntensity(at: elapsed) {
+            landingFeedback.impactOccurred(intensity: intensity)
+            if elapsed < shakeFeedbackDeadline { landingFeedback.prepare() }
+        } else if hasLandingThisFrame && !shakeImpacts.hasPendingImpact {
+            landingFeedback.impactOccurred()
+        }
         hasLandingThisFrame = false
-        landingFeedback.impactOccurred()
     }
 
     private func containEscapedStickers() {
@@ -613,6 +636,33 @@ private extension DeviceShake {
     func spinChange(height: CGFloat, spread: CGFloat, sideways: CGVector) -> CGFloat {
         let lateralDirection = direction.dx * sideways.dx + direction.dy * sideways.dy
         return (lateralDirection * 1.5 + spread * 1.8) * strength * (0.4 + height * 0.6)
+    }
+}
+
+private nonisolated struct ShakeImpactFeedback {
+    private let window: TimeInterval = 0.16
+    private let minimumSpeedChange: CGFloat = 115
+    private let fullIntensitySpeedChange: CGFloat = 560
+    private var deadline: TimeInterval?
+    private var strongestSpeedChange: CGFloat = 0
+
+    var hasPendingImpact: Bool { deadline != nil }
+
+    mutating func record(speedChange: CGFloat, normalSpeed: CGFloat, at time: TimeInterval) {
+        // Relative speed rejects small scrapes. A large impulse still counts if the bodies stop on contact.
+        guard speedChange.isFinite, speedChange >= minimumSpeedChange,
+              normalSpeed >= 32 || speedChange >= 280 else { return }
+        if deadline == nil { deadline = time + window }
+        strongestSpeedChange = max(strongestSpeedChange, speedChange)
+    }
+
+    mutating func takeReadyIntensity(at time: TimeInterval) -> CGFloat? {
+        guard let deadline, time >= deadline else { return nil }
+        let range = fullIntensitySpeedChange - minimumSpeedChange
+        let fraction = min(1, (strongestSpeedChange - minimumSpeedChange) / range)
+        self.deadline = nil
+        strongestSpeedChange = 0
+        return 0.38 + fraction * 0.57
     }
 }
 #endif
